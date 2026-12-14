@@ -20,7 +20,7 @@ export function mountShadowHost(
   host.id = hostId;
   // Inline layout rules MUST follow `all: initial` because inline styles outrank `:host`.
   host.style.cssText =
-    'all:initial;position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:65;';
+    'all:initial;position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:95;';
   const shadow = host.attachShadow({ mode: 'open' });
 
   const styleEl = document.createElement('style');

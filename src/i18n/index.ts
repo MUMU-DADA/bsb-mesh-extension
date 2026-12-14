@@ -30,9 +30,29 @@ export interface MessageCatalog {
   manualSkipPrompt: (catName: string) => string;
   mutedNotice: (catName: string) => string;
   undoSkip: string;
+  reskip: string;
+  unskippedNotice: (catName: string) => string;
   skipNow: string;
   unmuteNow: string;
   jumpToPoi: string;
+  previewSkip: string;
+  previewingNotice: string;
+  recategorizeBtn: string;
+  applyCategoryBtn: string;
+  markingLiveTitle: string;
+  finishMarkBtn: string;
+  cancelBtn: string;
+  editBtn: string;
+  quickPoiBtn: string;
+  quickFullSponsorBtn: string;
+  quickFullAigcBtn: string;
+  hiddenCountLabel: (count: number) => string;
+  restoreAllBtn: string;
+  netDurationSummary: (net: string, saved: string) => string;
+  ctrlTooltipMarkStart: string;
+  ctrlTooltipMarkEnd: string;
+  ctrlTooltipPanel: string;
+  ctrlTooltipPoi: string;
   segmentsTab: string;
   submitTab: string;
   noSegmentsFound: string;
@@ -132,9 +152,29 @@ const ZH_CN: MessageCatalog = {
   manualSkipPrompt: (cat) => `检测到「${cat}」`,
   mutedNotice: (cat) => `已静音「${cat}」`,
   undoSkip: '撤销',
+  reskip: '重新跳过',
+  unskippedNotice: (cat) => `已撤销跳过「${cat}」`,
   skipNow: '立即跳过',
   unmuteNow: '恢复声音',
   jumpToPoi: '空降高能点',
+  previewSkip: '试跳',
+  previewingNotice: '正在试跳预览切点（前 2 秒起播）…',
+  recategorizeBtn: '改分类',
+  applyCategoryBtn: '投票改分类',
+  markingLiveTitle: '打点中',
+  finishMarkBtn: '结束打点',
+  cancelBtn: '取消',
+  editBtn: '编辑',
+  quickPoiBtn: '⚡ 当前高能点',
+  quickFullSponsorBtn: '🏷️ 全片赞助',
+  quickFullAigcBtn: '🤖 全片 AIGC',
+  hiddenCountLabel: (n) => `已本地隐藏 ${n} 条点踩片段`,
+  restoreAllBtn: '恢复显示',
+  netDurationSummary: (net, saved) => `净长 ${net} · 省 ${saved}`,
+  ctrlTooltipMarkStart: 'bsb-mesh：开始打点（快捷键 ;）',
+  ctrlTooltipMarkEnd: 'bsb-mesh：结束打点并打开提交（快捷键 ;）',
+  ctrlTooltipPanel: "bsb-mesh：片段列表与打点提交（快捷键 '）",
+  ctrlTooltipPoi: 'bsb-mesh：空降高能点（快捷键 Enter）',
   segmentsTab: '当前片段',
   submitTab: '打点提交',
   noSegmentsFound: '当前视频暂无社区标注片段',
@@ -276,9 +316,29 @@ const EN: MessageCatalog = {
   manualSkipPrompt: (cat) => `Found "${cat}"`,
   mutedNotice: (cat) => `Muted "${cat}"`,
   undoSkip: 'Undo',
+  reskip: 'Reskip',
+  unskippedNotice: (cat) => `Unskipped "${cat}"`,
   skipNow: 'Skip',
   unmuteNow: 'Unmute',
-  jumpToPoi: 'Jump to Highlight',
+  jumpToPoi: 'Highlight',
+  previewSkip: 'Preview',
+  previewingNotice: 'Previewing cut transition (-2s lead-in)…',
+  recategorizeBtn: 'Category',
+  applyCategoryBtn: 'Vote Category',
+  markingLiveTitle: 'Marking',
+  finishMarkBtn: 'Finish',
+  cancelBtn: 'Cancel',
+  editBtn: 'Edit',
+  quickPoiBtn: '⚡ Mark Highlight',
+  quickFullSponsorBtn: '🏷️ Full Sponsor',
+  quickFullAigcBtn: '🤖 Full AIGC',
+  hiddenCountLabel: (n) => `${n} downvoted segment(s) hidden locally`,
+  restoreAllBtn: 'Restore',
+  netDurationSummary: (net, saved) => `Net ${net} · saves ${saved}`,
+  ctrlTooltipMarkStart: 'bsb-mesh: Start segment mark (;)',
+  ctrlTooltipMarkEnd: 'bsb-mesh: Finish segment mark (;)',
+  ctrlTooltipPanel: "bsb-mesh: Segments & Submit (')",
+  ctrlTooltipPoi: 'bsb-mesh: Jump to Highlight (Enter)',
   segmentsTab: 'Segments',
   submitTab: 'Submit',
   noSegmentsFound: 'No community segments for this video yet',

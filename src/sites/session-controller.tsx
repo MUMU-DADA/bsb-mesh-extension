@@ -8,6 +8,7 @@ import type {
   SegmentCategory,
   SkipSegment,
 } from '../core/types';
+import { getMessages } from '../i18n';
 import type {
   FetchSegmentsResponse,
   SubmitSegmentsResponse,
@@ -21,8 +22,17 @@ import {
 } from '../storage/schema';
 import { clearPlayerControlButtons, syncPlayerControlButtons } from '../ui/player-controls';
 import { PLAYER_OVERLAY_CSS } from '../ui/player-overlay.css';
-import { PlayerOverlay, type ActiveToastState } from '../ui/PlayerOverlay';
-import { clearProgressBarOverlay, renderProgressBarOverlay } from '../ui/progress-overlay';
+import {
+  PlayerOverlay,
+  type ActiveToastState,
+  type ProgressHoverState,
+} from '../ui/PlayerOverlay';
+import {
+  clearNetDurationBadge,
+  clearProgressBarOverlay,
+  renderProgressBarOverlay,
+  syncNetDurationBadge,
+} from '../ui/progress-overlay';
 import { mountShadowHost } from '../ui/shadow-host';
 import type { PlayableVideoElement, SiteAdapter } from './adapter';
 
@@ -30,7 +40,7 @@ const OVERLAY_HOST_ID = 'bsb-mesh-overlay-host';
 const ALL_ACTIONS: ActionType[] = ['skip', 'mute', 'full', 'poi', 'chapter'];
 
 /**
- * Site-agnostic playback & UI coordinator.
+ * Site-agnostic playback & player-UI coordinator.
  * Every site entrypoint (Bilibili, YouTube, or any future adapter) simply calls `startSiteSession(adapter)`.
  */
 export function startSiteSession(adapter: SiteAdapter): () => void {
@@ -43,6 +53,8 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   let videoEl: PlayableVideoElement | null = null;
   let playerContainer: HTMLElement | null = null;
   let progressHost: HTMLElement | null = null;
+  let progressHoverTarget: HTMLElement | null = null;
+  let durationDisplayEl: HTMLElement | null = null;
   let controlsBar: HTMLElement | null = null;
   let shadowMount: HTMLDivElement | null = null;
 
@@ -51,7 +63,13 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   let sourceRttMs: number | undefined;
 
   let toast: ActiveToastState | null = null;
-  let toastTimer: number | null = null;
+  let toastSeq = 0;
+  let toastTotalMs = 0;
+  let toastRemainingMs = 0;
+  let toastHovered = false;
+  let lastCountdownTickAt = 0;
+
+  let hoverTooltip: ProgressHoverState | null = null;
   let drawerOpen = false;
   let drawerTab: 'segments' | 'submit' = 'segments';
   let drafts: DraftSegment[] = [];
@@ -62,47 +80,62 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
   let lastProgressSignature = '';
   let lastControlsSignature = '';
-  let lastDrawerTimeSecond = -1;
+  let lastNetDurationSignature = '';
+  let lastLiveTimeSecond = -1;
 
   const isSiteEnabled = (): boolean =>
     settings.enabled && (settings.enabledSites[adapter.service] ?? true);
 
-  const clearToastTimer = () => {
-    if (toastTimer !== null) {
-      window.clearTimeout(toastTimer);
-      toastTimer = null;
-    }
+  const clearToast = () => {
+    toast = null;
+    toastTotalMs = 0;
+    toastRemainingMs = 0;
+    toastHovered = false;
   };
 
-  const setTransientToast = (next: ActiveToastState, autoHideMs?: number) => {
-    clearToastTimer();
-    toast = next;
-    renderOverlay();
+  const setTransientToast = (
+    next: Omit<ActiveToastState, 'id' | 'remainingPct'>,
+    autoHideMs?: number,
+  ) => {
+    toastSeq += 1;
+    toastHovered = false;
     if (autoHideMs && autoHideMs > 0) {
-      toastTimer = window.setTimeout(() => {
-        if (toast === next) {
-          toast = null;
-          renderOverlay();
-        }
-      }, autoHideMs);
+      toastTotalMs = autoHideMs;
+      toastRemainingMs = autoHideMs;
+      lastCountdownTickAt = performance.now();
+      toast = { ...next, id: toastSeq, remainingPct: 100 };
+    } else {
+      toastTotalMs = 0;
+      toastRemainingMs = 0;
+      toast = { ...next, id: toastSeq };
     }
+    renderOverlay();
   };
 
   const seekVideo = (seconds: number) => {
     if (!videoEl || !Number.isFinite(seconds)) return;
     const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
-    const clamped = duration > 0 ? Math.max(0, Math.min(duration - 0.05, seconds)) : Math.max(0, seconds);
+    const clamped =
+      duration > 0 ? Math.max(0, Math.min(duration - 0.05, seconds)) : Math.max(0, seconds);
     videoEl.currentTime = clamped;
   };
 
   const handleUndoSkip = (uuid: string) => {
-    const start = engine.undoSkip(uuid);
-    if (start !== null) {
-      seekVideo(start);
+    const res = engine.undoSkip(uuid);
+    if (res) {
+      seekVideo(res.targetTime);
+      setTransientToast({ kind: 'unskipped', segment: res.segment }, settings.noticeDurationMs);
+    } else {
+      clearToast();
+      renderOverlay();
     }
-    clearToastTimer();
-    toast = null;
-    renderOverlay();
+  };
+
+  const handleReskip = (uuid: string) => {
+    const res = engine.reskip(uuid);
+    if (!res) return;
+    seekVideo(res.targetTime);
+    setTransientToast({ kind: 'auto_skipped', segment: res.segment }, settings.noticeDurationMs);
   };
 
   const handleManualSkip = (uuid: string) => {
@@ -123,26 +156,63 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       videoEl.muted = false;
     }
     if (toast?.kind === 'muted') {
-      toast = null;
+      clearToast();
     }
     renderOverlay();
   };
 
+  const handlePreviewTransition = (start: number, end: number) => {
+    const leadIn = engine.armPreviewTransition(start, end);
+    seekVideo(leadIn);
+    if (videoEl && videoEl.paused && 'play' in videoEl && typeof videoEl.play === 'function') {
+      void (videoEl as unknown as HTMLVideoElement).play().catch(() => undefined);
+    }
+    const t = getMessages(settings.locale);
+    setTransientToast({ kind: 'info', message: t.previewingNotice }, 2_500);
+  };
+
   const handleVote = async (
     uuid: string,
-    voteType: 'up' | 'down' | 'undo',
+    voteType: 'up' | 'down' | 'undo' | 'category',
+    category?: SegmentCategory,
   ): Promise<{ ok: boolean; error?: string }> => {
+    // Upstream UX: downvoting immediately hides the bad segment locally and reverts if just skipped.
+    if (voteType === 'down') {
+      const revertTo = engine.hideSegmentLocally(uuid);
+      if (revertTo !== null) {
+        seekVideo(revertTo);
+      }
+      if (toast?.segment?.UUID === uuid) {
+        clearToast();
+      }
+      syncProgressBar(true);
+      syncControls(true);
+      syncNetDuration(true);
+      renderOverlay();
+    }
+
     try {
       const res = (await browser.runtime.sendMessage({
         type: 'VOTE_SEGMENT',
         service: adapter.service,
         uuid,
         voteType,
+        category,
       })) as VoteSegmentResponse;
       return { ok: res.ok, error: res.error };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  };
+
+  const handleRestoreHidden = () => {
+    for (const seg of engine.getAllSegments()) {
+      engine.unhideSegmentLocally(seg.UUID);
+    }
+    syncProgressBar(true);
+    syncControls(true);
+    syncNetDuration(true);
+    renderOverlay();
   };
 
   const handleSubmitDrafts = async (): Promise<{ ok: boolean; count?: number; error?: string }> => {
@@ -173,6 +243,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       drafts = [];
       pendingMarkStart = null;
       syncProgressBar(true);
+      syncControls(true);
       await loadSegmentsForCurrentMedia(true);
       return { ok: true, count };
     } catch (err) {
@@ -180,34 +251,53 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
   };
 
-  const handleToggleMark = () => {
-    if (!videoEl || !media) return;
+  const handleFinishMark = () => {
+    if (!videoEl || pendingMarkStart === null) return;
     const nowTime = Math.max(0, videoEl.currentTime);
-    if (pendingMarkStart === null) {
-      pendingMarkStart = nowTime;
-      prefillStart = nowTime;
-      setTransientToast(
-        { kind: 'info', message: `bsb-mesh: start marked at ${nowTime.toFixed(1)}s` },
-        2_500,
-      );
-    } else {
-      const lo = Math.min(pendingMarkStart, nowTime);
-      const hi = Math.max(pendingMarkStart, nowTime);
-      pendingMarkStart = null;
-      prefillStart = lo;
-      prefillEnd = hi;
-      drawerTab = 'submit';
-      drawerOpen = true;
-      renderOverlay();
-    }
+    const lo = Math.min(pendingMarkStart, nowTime);
+    const hi = Math.max(pendingMarkStart, nowTime);
+    pendingMarkStart = null;
+    prefillStart = lo;
+    prefillEnd = hi;
+    drawerTab = 'submit';
+    drawerOpen = true;
     syncControls(true);
     syncProgressBar(true);
+    renderOverlay();
+  };
+
+  const handleCancelMark = () => {
+    pendingMarkStart = null;
+    syncControls(true);
+    syncProgressBar(true);
+    renderOverlay();
+  };
+
+  const handleToggleMark = () => {
+    if (!videoEl || !media) return;
+    if (pendingMarkStart === null) {
+      const nowTime = Math.max(0, videoEl.currentTime);
+      pendingMarkStart = nowTime;
+      prefillStart = nowTime;
+      syncControls(true);
+      syncProgressBar(true);
+      renderOverlay();
+    } else {
+      handleFinishMark();
+    }
+  };
+
+  const handleJumpPoi = () => {
+    const poi = engine.getPrimaryPoi();
+    if (poi) {
+      seekVideo(poi.segment[0]);
+    }
   };
 
   const handleTogglePanel = () => {
     drawerOpen = !drawerOpen;
     if (drawerOpen) {
-      drawerTab = 'segments';
+      drawerTab = drafts.length > 0 ? 'submit' : 'segments';
     }
     renderOverlay();
   };
@@ -243,6 +333,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
     const currentTime = videoEl && Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
     const duration = videoEl && Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+    const visible = engine.getVisibleSegments();
+    const hiddenCount = engine
+      .getAllSegments()
+      .filter((s) => engine.isLocallyHidden(s.UUID)).length;
 
     render(
       <PlayerOverlay
@@ -251,7 +345,9 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         siteCategories={adapter.defaultCategories}
         videoDuration={duration}
         currentTime={currentTime}
-        segments={engine.getVisibleSegments()}
+        netDuration={engine.computeNetDuration(duration)}
+        segments={visible}
+        hiddenSegmentCount={hiddenCount}
         fullLabels={engine.getFullVideoLabels()}
         primaryPoi={engine.getPrimaryPoi()}
         activeChapter={activeChapter}
@@ -259,25 +355,37 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         sourceNodeName={sourceNodeName}
         sourceRttMs={sourceRttMs}
         toast={toast}
+        hoverTooltip={hoverTooltip}
+        pendingMarkStart={pendingMarkStart}
         drawerOpen={drawerOpen}
         initialTab={drawerTab}
         drafts={drafts}
         prefillStart={prefillStart}
         prefillEnd={prefillEnd}
         showFullLabels={settings.showFullVideoLabels}
+        onToastHoverChange={(hovered) => {
+          toastHovered = hovered;
+          if (!hovered) {
+            lastCountdownTickAt = performance.now();
+          }
+        }}
         onCloseToast={() => {
           if (toast?.kind === 'manual_prompt' && toast.segment) {
             engine.dismissManualPrompt(toast.segment.UUID);
           }
-          clearToastTimer();
-          toast = null;
+          clearToast();
           renderOverlay();
         }}
         onUndoSkip={handleUndoSkip}
+        onReskip={handleReskip}
         onManualSkip={handleManualSkip}
         onUnmute={handleUnmute}
         onSeekTo={seekVideo}
+        onPreviewTransition={handlePreviewTransition}
         onVote={handleVote}
+        onRestoreHidden={handleRestoreHidden}
+        onFinishMark={handleFinishMark}
+        onCancelMark={handleCancelMark}
         onRefreshSegments={() => void loadSegmentsForCurrentMedia(true)}
         onCloseDrawer={() => {
           drawerOpen = false;
@@ -286,11 +394,13 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         onAddDraft={(draft) => {
           drafts = [...drafts, draft];
           syncProgressBar(true);
+          syncControls(true);
           renderOverlay();
         }}
         onRemoveDraft={(id) => {
           drafts = drafts.filter((d) => d.id !== id);
           syncProgressBar(true);
+          syncControls(true);
           renderOverlay();
         }}
         onSubmitDrafts={handleSubmitDrafts}
@@ -299,12 +409,74 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     );
   };
 
+  // Seekbar hover listeners to display segment category tooltip smoothly above the bar.
+  const onProgressMouseMove = (event: MouseEvent) => {
+    if (!isSiteEnabled() || !settings.showProgressBarSegments || !media || !videoEl) return;
+    if (adapter.isAdPlaying(document)) {
+      if (hoverTooltip !== null) {
+        hoverTooltip = null;
+        renderOverlay();
+      }
+      return;
+    }
+    const track = progressHost ?? progressHoverTarget;
+    if (!track || !playerContainer) return;
+    const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+    if (duration <= 0) return;
+
+    const trackRect = track.getBoundingClientRect();
+    if (trackRect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (event.clientX - trackRect.left) / trackRect.width));
+    const timeSec = ratio * duration;
+    const matched = engine.getSegmentsAtTime(timeSec, duration);
+
+    if (matched.length === 0) {
+      if (hoverTooltip !== null) {
+        hoverTooltip = null;
+        renderOverlay();
+      }
+      return;
+    }
+
+    const playerRect = playerContainer.getBoundingClientRect();
+    const xPct =
+      playerRect.width > 0
+        ? ((event.clientX - playerRect.left) / playerRect.width) * 100
+        : ratio * 100;
+
+    hoverTooltip = { xPct, timeSec, segments: matched };
+    renderOverlay();
+  };
+
+  const onProgressMouseLeave = () => {
+    if (hoverTooltip !== null) {
+      hoverTooltip = null;
+      renderOverlay();
+    }
+  };
+
+  const bindProgressHover = () => {
+    const nextTarget =
+      adapter.findProgressHoverTarget?.(document) ?? adapter.findProgressBarHost(document);
+    if (nextTarget === progressHoverTarget) return;
+    if (progressHoverTarget) {
+      progressHoverTarget.removeEventListener('mousemove', onProgressMouseMove);
+      progressHoverTarget.removeEventListener('mouseleave', onProgressMouseLeave);
+    }
+    progressHoverTarget = nextTarget;
+    if (progressHoverTarget) {
+      progressHoverTarget.addEventListener('mousemove', onProgressMouseMove, { passive: true });
+      progressHoverTarget.addEventListener('mouseleave', onProgressMouseLeave, { passive: true });
+    }
+  };
+
   const syncProgressBar = (force = false) => {
     const nextHost = adapter.findProgressBarHost(document);
     if (progressHost && progressHost !== nextHost) {
       clearProgressBarOverlay(progressHost);
     }
     progressHost = nextHost;
+    bindProgressHover();
 
     const isAd = adapter.isAdPlaying(document);
     const enabled = isSiteEnabled() && settings.showProgressBarSegments && Boolean(media) && !isAd;
@@ -329,6 +501,31 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     );
   };
 
+  const syncNetDuration = (force = false) => {
+    const nextEl = adapter.findDurationDisplay?.(document) ?? null;
+    if (durationDisplayEl && durationDisplayEl !== nextEl) {
+      clearNetDurationBadge(durationDisplayEl);
+    }
+    durationDisplayEl = nextEl;
+
+    const isAd = adapter.isAdPlaying(document);
+    const enabled = isSiteEnabled() && Boolean(media) && !isAd;
+    const duration = videoEl && Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+    const summary = engine.computeNetDuration(duration);
+    const sig = `${enabled}|${Math.round(summary.netDuration)}|${Math.round(summary.autoSkippedSeconds)}|${durationDisplayEl ? 1 : 0}`;
+    if (!force && sig === lastNetDurationSignature) {
+      return;
+    }
+    lastNetDurationSignature = sig;
+
+    syncNetDurationBadge(
+      durationDisplayEl,
+      summary.netDuration,
+      summary.autoSkippedSeconds,
+      enabled,
+    );
+  };
+
   const syncControls = (force = false) => {
     const nextBar = adapter.findControlsBar(document);
     if (controlsBar && controlsBar !== nextBar) {
@@ -337,16 +534,36 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     controlsBar = nextBar;
     const enabled = isSiteEnabled() && settings.showPlayerButtons && Boolean(media);
     const count = engine.getVisibleSegments().length;
-    const sig = `${enabled}|${count}|${pendingMarkStart !== null ? 1 : 0}|${controlsBar ? 1 : 0}`;
+    const hasPoi = Boolean(engine.getPrimaryPoi());
+    const sig = `${enabled}|${count}|${drafts.length}|${pendingMarkStart !== null ? 1 : 0}|${hasPoi ? 1 : 0}|${settings.locale}|${controlsBar ? 1 : 0}`;
     if (!force && sig === lastControlsSignature) {
       return;
     }
     lastControlsSignature = sig;
 
-    syncPlayerControlButtons(controlsBar, count, pendingMarkStart !== null, enabled, {
-      onTogglePanel: handleTogglePanel,
-      onToggleMark: handleToggleMark,
-    });
+    const t = getMessages(settings.locale);
+    syncPlayerControlButtons(
+      controlsBar,
+      {
+        segmentCount: count,
+        draftCount: drafts.length,
+        isMarking: pendingMarkStart !== null,
+        hasPoi,
+        buttonSize: adapter.controlButtonSize ?? 32,
+        enabled,
+        tooltips: {
+          markStart: t.ctrlTooltipMarkStart,
+          markEnd: t.ctrlTooltipMarkEnd,
+          panel: t.ctrlTooltipPanel,
+          poi: t.ctrlTooltipPoi,
+        },
+      },
+      {
+        onTogglePanel: handleTogglePanel,
+        onToggleMark: handleToggleMark,
+        onJumpPoi: handleJumpPoi,
+      },
+    );
   };
 
   const onVideoSeeked = () => {
@@ -357,6 +574,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
   const onVideoMetadata = () => {
     syncProgressBar(true);
+    syncNetDuration(true);
     if (drawerOpen) {
       renderOverlay();
     }
@@ -376,6 +594,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       videoEl.addEventListener('loadedmetadata', onVideoMetadata);
       videoEl.addEventListener('durationchange', onVideoMetadata);
       syncProgressBar(true);
+      syncNetDuration(true);
     }
   };
 
@@ -387,6 +606,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       lockedCategories = [];
       syncProgressBar(true);
       syncControls(true);
+      syncNetDuration(true);
       renderOverlay();
       return;
     }
@@ -404,7 +624,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       })) as FetchSegmentsResponse;
 
       if (gen !== loadGeneration) {
-        return; // Discarded because user navigated to another video.
+        return;
       }
 
       if (res.ok) {
@@ -418,6 +638,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       }
       syncProgressBar(true);
       syncControls(true);
+      syncNetDuration(true);
       renderOverlay();
     } catch {
       // Extension context may be reloading during development.
@@ -441,12 +662,13 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         media = null;
         drafts = [];
         pendingMarkStart = null;
+        hoverTooltip = null;
         drawerOpen = false;
-        toast = null;
-        clearToastTimer();
+        clearToast();
         engine.setSegments([], settings.categoryBehaviors);
         syncProgressBar(true);
         syncControls(true);
+        syncNetDuration(true);
         renderOverlay();
       }
       return;
@@ -461,14 +683,15 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     media = base;
     drafts = [];
     pendingMarkStart = null;
+    hoverTooltip = null;
     prefillStart = null;
     prefillEnd = null;
     activeChapter = null;
-    toast = null;
-    clearToastTimer();
+    clearToast();
     engine.setSegments([], settings.categoryBehaviors);
     syncProgressBar(true);
     syncControls(true);
+    syncNetDuration(true);
     renderOverlay();
 
     if (adapter.resolveMediaContext) {
@@ -487,8 +710,29 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     bindVideoElement();
     syncProgressBar(false);
     syncControls(false);
+    syncNetDuration(false);
+
+    let needsOverlayRender = false;
+
+    // Smooth hover-pausing countdown bar for transient toasts.
+    if (toast && toastTotalMs > 0) {
+      const nowPerf = performance.now();
+      const dt = Math.max(0, nowPerf - lastCountdownTickAt);
+      lastCountdownTickAt = nowPerf;
+      if (!toastHovered) {
+        toastRemainingMs -= dt;
+        if (toastRemainingMs <= 0) {
+          clearToast();
+          needsOverlayRender = true;
+        } else {
+          toast = { ...toast, remainingPct: (toastRemainingMs / toastTotalMs) * 100 };
+          needsOverlayRender = true;
+        }
+      }
+    }
 
     if (!videoEl || !Number.isFinite(videoEl.currentTime)) {
+      if (needsOverlayRender) renderOverlay();
       return;
     }
 
@@ -499,8 +743,6 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       currentlyMuted: Boolean(videoEl.muted),
       videoDuration: duration,
     });
-
-    let needsOverlayRender = false;
 
     if (result.seekTo !== undefined) {
       seekVideo(result.seekTo);
@@ -526,23 +768,21 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
     if (result.activeMute) {
       if (toast?.kind !== 'muted' || toast.segment?.UUID !== result.activeMute.UUID) {
-        clearToastTimer();
-        toast = { kind: 'muted', segment: result.activeMute };
-        needsOverlayRender = true;
+        setTransientToast({ kind: 'muted', segment: result.activeMute });
+        return;
       }
     } else if (toast?.kind === 'muted') {
-      toast = null;
+      clearToast();
       needsOverlayRender = true;
     }
 
     if (result.manualPrompt && !result.activeMute) {
       if (toast?.kind !== 'manual_prompt' || toast.segment?.UUID !== result.manualPrompt.UUID) {
-        clearToastTimer();
-        toast = { kind: 'manual_prompt', segment: result.manualPrompt };
-        needsOverlayRender = true;
+        setTransientToast({ kind: 'manual_prompt', segment: result.manualPrompt });
+        return;
       }
     } else if (toast?.kind === 'manual_prompt') {
-      toast = null;
+      clearToast();
       needsOverlayRender = true;
     }
 
@@ -551,10 +791,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       needsOverlayRender = true;
     }
 
-    if (drawerOpen) {
+    if (drawerOpen || pendingMarkStart !== null) {
       const curSec = Math.floor(videoEl.currentTime);
-      if (curSec !== lastDrawerTimeSecond) {
-        lastDrawerTimeSecond = curSec;
+      if (curSec !== lastLiveTimeSecond) {
+        lastLiveTimeSecond = curSec;
         needsOverlayRender = true;
       }
     }
@@ -565,7 +805,21 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!media || !isSiteEnabled() || isEditableEventTarget(event.target)) {
+    if (!media || !isSiteEnabled()) return;
+
+    if (event.key === 'Escape') {
+      if (drawerOpen) {
+        drawerOpen = false;
+        renderOverlay();
+        return;
+      }
+      if (pendingMarkStart !== null) {
+        handleCancelMark();
+        return;
+      }
+    }
+
+    if (isEditableEventTarget(event.target)) {
       return;
     }
     const kb = settings.keybinds;
@@ -614,10 +868,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     engine.updateBehaviors(settings.categoryBehaviors);
     syncProgressBar(true);
     syncControls(true);
+    syncNetDuration(true);
     renderOverlay();
   };
 
-  // Bootstrap settings & start observing.
   void (async () => {
     try {
       const stored = (await browser.runtime.sendMessage({
@@ -634,14 +888,14 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   const stopNavigation = adapter.observeNavigation(() => {
     void refreshMediaContext();
   });
-  const tickTimer = window.setInterval(tick, 120);
+  const tickTimer = window.setInterval(tick, 100);
   window.addEventListener('keydown', onKeyDown, true);
   browser.storage.onChanged.addListener(onStorageChanged);
 
   return () => {
     stopNavigation();
     window.clearInterval(tickTimer);
-    clearToastTimer();
+    clearToast();
     window.removeEventListener('keydown', onKeyDown, true);
     browser.storage.onChanged.removeListener(onStorageChanged);
     if (videoEl) {
@@ -649,7 +903,12 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       videoEl.removeEventListener('loadedmetadata', onVideoMetadata);
       videoEl.removeEventListener('durationchange', onVideoMetadata);
     }
+    if (progressHoverTarget) {
+      progressHoverTarget.removeEventListener('mousemove', onProgressMouseMove);
+      progressHoverTarget.removeEventListener('mouseleave', onProgressMouseLeave);
+    }
     clearProgressBarOverlay(progressHost);
+    clearNetDurationBadge(durationDisplayEl);
     clearPlayerControlButtons(controlsBar);
     playerContainer?.querySelector(`#${OVERLAY_HOST_ID}`)?.remove();
   };

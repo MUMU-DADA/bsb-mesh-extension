@@ -4,7 +4,7 @@ export const PLAYER_OVERLAY_CSS = `
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 60;
+  z-index: 65;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
   color: #f8fafc;
 }
@@ -31,7 +31,7 @@ export const PLAYER_OVERLAY_CSS = `
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 60%;
+  max-width: 58%;
   pointer-events: none;
 }
 
@@ -42,13 +42,14 @@ export const PLAYER_OVERLAY_CSS = `
   gap: 7px;
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.78);
+  background: rgba(15, 23, 42, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(8px);
   font-size: 12px;
   font-weight: 500;
   width: fit-content;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  color: #f8fafc;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
 }
 
 .dot {
@@ -61,7 +62,7 @@ export const PLAYER_OVERLAY_CSS = `
 .pill-vote {
   display: inline-flex;
   gap: 3px;
-  margin-left: 4px;
+  margin-left: 2px;
 }
 
 .icon-btn {
@@ -77,19 +78,79 @@ export const PLAYER_OVERLAY_CSS = `
 }
 
 .icon-btn:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.24);
 }
 
-/* Bottom-right toast & POI stack (stays clear of bottom-center subtitles) */
+/* Progress bar hover tooltip floating cleanly above seekbar */
+.hover-tooltip {
+  position: absolute;
+  bottom: 58px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  font-size: 11.5px;
+  white-space: nowrap;
+  z-index: 10;
+}
+
+.hover-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hover-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #93c5fd;
+  margin-left: 4px;
+}
+
+/* Bottom-right toast, live marking pill & POI stack (stays clear of bottom-center subtitles) */
 .bottom-right-stack {
   position: absolute;
   right: 16px;
-  bottom: 64px;
+  bottom: 66px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
   pointer-events: none;
+  transition: right 0.18s ease;
+}
+
+.bottom-right-stack.shifted {
+  right: 396px;
+}
+
+.marking-pill {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(244, 63, 94, 0.65);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  font-size: 12px;
+}
+
+.rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #fb7185;
+  box-shadow: 0 0 8px #f43f5e;
 }
 
 .poi-btn {
@@ -97,20 +158,22 @@ export const PLAYER_OVERLAY_CSS = `
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 22, 132, 0.55);
-  background: rgba(15, 23, 42, 0.86);
+  background: rgba(15, 23, 42, 0.88);
   color: #fff;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   backdrop-filter: blur(8px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  transition: background 0.15s ease, transform 0.12s ease;
 }
 
 .poi-btn:hover {
-  background: rgba(255, 22, 132, 0.28);
+  background: rgba(255, 22, 132, 0.3);
+  transform: translateY(-1px);
 }
 
 .toast {
@@ -118,16 +181,23 @@ export const PLAYER_OVERLAY_CSS = `
   position: relative;
   overflow: hidden;
   display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px 11px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+  font-size: 12.5px;
+  max-width: 420px;
+  color: #f8fafc;
+}
+
+.toast-main {
+  display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
-  font-size: 12.5px;
-  max-width: 390px;
 }
 
 .toast-accent {
@@ -146,11 +216,13 @@ export const PLAYER_OVERLAY_CSS = `
 .toast-title {
   font-weight: 600;
   line-height: 1.3;
+  color: #f8fafc;
 }
 
 .toast-sub {
   font-size: 11px;
   color: rgba(226, 232, 240, 0.78);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .toast-actions {
@@ -160,16 +232,39 @@ export const PLAYER_OVERLAY_CSS = `
   margin-left: 4px;
 }
 
+.toast-recat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.toast-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.toast-progress-fill {
+  height: 100%;
+  transition: width 0.08s linear;
+}
+
 .btn {
   border: none;
   border-radius: 6px;
   padding: 5px 9px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   background: #2563eb;
   color: #fff;
   white-space: nowrap;
+  transition: background 0.14s ease;
 }
 
 .btn:hover {
@@ -185,6 +280,16 @@ export const PLAYER_OVERLAY_CSS = `
   background: rgba(255, 255, 255, 0.24);
 }
 
+.btn.accent {
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.btn.accent:hover {
+  background: rgba(16, 185, 129, 0.36);
+}
+
 .btn.ghost {
   background: transparent;
   color: rgba(226, 232, 240, 0.8);
@@ -193,12 +298,16 @@ export const PLAYER_OVERLAY_CSS = `
 
 .btn.ghost:hover {
   color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .btn.danger {
-  background: rgba(239, 68, 68, 0.25);
+  background: rgba(239, 68, 68, 0.24);
   color: #fecaca;
+}
+
+.btn.danger:hover {
+  background: rgba(239, 68, 68, 0.38);
 }
 
 .btn:disabled {
@@ -212,17 +321,18 @@ export const PLAYER_OVERLAY_CSS = `
   position: absolute;
   top: 14px;
   right: 14px;
-  width: 348px;
-  max-height: calc(100% - 82px);
+  width: 368px;
+  max-height: calc(100% - 86px);
   display: flex;
   flex-direction: column;
-  background: rgba(15, 23, 42, 0.94);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.26);
   border-radius: 12px;
-  backdrop-filter: blur(12px);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.55);
   overflow: hidden;
   font-size: 12.5px;
+  color: #f8fafc;
 }
 
 .drawer-header {
@@ -236,17 +346,29 @@ export const PLAYER_OVERLAY_CSS = `
 .drawer-brand {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .drawer-brand strong {
   font-size: 13.5px;
   letter-spacing: 0.2px;
+  color: #f8fafc;
 }
 
 .drawer-meta {
   font-size: 11px;
   color: rgba(148, 163, 184, 0.95);
+}
+
+.net-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  font-size: 10.5px;
+  font-weight: 600;
 }
 
 .drawer-tabs {
@@ -280,13 +402,35 @@ export const PLAYER_OVERLAY_CSS = `
   gap: 8px;
 }
 
+.quick-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-chip {
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.8);
+  color: #e2e8f0;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.preset-chip:hover {
+  background: rgba(51, 65, 85, 0.95);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
 .seg-card {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: rgba(30, 41, 59, 0.78);
+  background: rgba(30, 41, 59, 0.8);
   border: 1px solid rgba(148, 163, 184, 0.16);
 }
 
@@ -302,11 +446,12 @@ export const PLAYER_OVERLAY_CSS = `
   align-items: center;
   gap: 6px;
   font-weight: 600;
+  color: #f8fafc;
 }
 
 .seg-time {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
+  font-size: 11px;
   color: #93c5fd;
   background: rgba(59, 130, 246, 0.16);
   padding: 2px 6px;
@@ -315,9 +460,13 @@ export const PLAYER_OVERLAY_CSS = `
   cursor: pointer;
 }
 
+.seg-time:hover {
+  background: rgba(59, 130, 246, 0.3);
+}
+
 .seg-desc {
   font-size: 11.5px;
-  color: rgba(226, 232, 240, 0.82);
+  color: rgba(226, 232, 240, 0.84);
 }
 
 .field {
@@ -327,8 +476,11 @@ export const PLAYER_OVERLAY_CSS = `
 }
 
 .field label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   font-size: 11px;
-  color: rgba(203, 213, 225, 0.85);
+  color: rgba(203, 213, 225, 0.88);
 }
 
 .input,
@@ -337,7 +489,7 @@ export const PLAYER_OVERLAY_CSS = `
   padding: 6px 8px;
   border-radius: 6px;
   border: 1px solid rgba(148, 163, 184, 0.3);
-  background: rgba(15, 23, 42, 0.85);
+  background: rgba(15, 23, 42, 0.88);
   color: #f8fafc;
   font-size: 12px;
 }
@@ -350,7 +502,7 @@ export const PLAYER_OVERLAY_CSS = `
 
 .nudge-row {
   display: flex;
-  gap: 4px;
+  gap: 3px;
   margin-top: 2px;
 }
 
@@ -359,7 +511,7 @@ export const PLAYER_OVERLAY_CSS = `
   padding: 3px 2px;
   border-radius: 4px;
   border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(30, 41, 59, 0.8);
+  background: rgba(30, 41, 59, 0.85);
   color: #e2e8f0;
   font-size: 10.5px;
   cursor: pointer;
@@ -367,6 +519,23 @@ export const PLAYER_OVERLAY_CSS = `
 
 .nudge-btn:hover {
   background: rgba(51, 65, 85, 0.95);
+}
+
+.action-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.hidden-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: rgba(148, 163, 184, 0.12);
+  font-size: 11px;
+  color: rgba(203, 213, 225, 0.85);
 }
 
 .status-banner {
@@ -390,7 +559,7 @@ export const PLAYER_OVERLAY_CSS = `
 .empty-state {
   text-align: center;
   padding: 18px 8px;
-  color: rgba(148, 163, 184, 0.85);
+  color: rgba(148, 163, 184, 0.88);
   font-size: 12px;
 }
 `;

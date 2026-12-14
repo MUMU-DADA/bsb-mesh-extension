@@ -24,6 +24,7 @@ export class YouTubeAdapter implements SiteAdapter {
   readonly service = 'YouTube' as const;
   readonly usesCid = false;
   readonly defaultCategories = YOUTUBE_CATEGORIES;
+  readonly controlButtonSize = 36;
 
   matchUrl(url: URL): boolean {
     const host = url.hostname.toLowerCase();
@@ -87,9 +88,21 @@ export class YouTubeAdapter implements SiteAdapter {
 
   findProgressBarHost(doc: Document): HTMLElement | null {
     return (
-      doc.querySelector<HTMLElement>('#movie_player .ytp-progress-list') ??
-      doc.querySelector<HTMLElement>('.ytp-progress-list')
+      doc.querySelector<HTMLElement>('#movie_player .ytp-progress-bar') ??
+      doc.querySelector<HTMLElement>('.ytp-progress-bar') ??
+      doc.querySelector<HTMLElement>('#movie_player .ytp-progress-list')
     );
+  }
+
+  findProgressHoverTarget(doc: Document): HTMLElement | null {
+    return (
+      doc.querySelector<HTMLElement>('#movie_player .ytp-progress-bar-container') ??
+      this.findProgressBarHost(doc)
+    );
+  }
+
+  findDurationDisplay(doc: Document): HTMLElement | null {
+    return doc.querySelector<HTMLElement>('#movie_player .ytp-time-duration');
   }
 
   findPlayerContainer(doc: Document): HTMLElement | null {

@@ -19,6 +19,20 @@ export interface PlaybackTickResult {
   desiredMuted?: boolean;
   /** Active chapter at current playback timestamp. */
   activeChapter: SkipSegment | null;
+  /** True when a draft preview-skip transition just jumped from start -> end. */
+  previewJumped?: boolean;
+}
+
+export interface NetDurationSummary {
+  totalDuration: number;
+  netDuration: number;
+  autoSkippedSeconds: number;
+}
+
+export interface PreviewRange {
+  start: number;
+  end: number;
+  jumped: boolean;
 }
 
 /**
@@ -56,11 +70,14 @@ export function evaluatePlaybackAtTime(
  * Stateful, DOM-free playback state machine shared across every SiteAdapter.
  *
  * Handles:
- * - Auto-skip with duplicate-skip guard and end-of-segment hysteresis
+ * - Auto-skip with adjacent chaining, duplicate-skip guard, and end-of-segment hysteresis
  * - Manual skip prompts & dismissal
- * - Undo / unskip (jumps back to segment start and suppresses auto-skip until rewound)
+ * - Undo / unskip + instant Reskip toggle
+ * - Local segment hiding on downvote (immediately reverts if just skipped)
  * - Auto-mute with restoration of the user's pre-segment mute state
- * - Highlight (POI), chapter lookup, and full-video / AIGC label extraction
+ * - Draft/segment transition preview (plays 2s lead-in and simulates exact cut)
+ * - Merged net duration calculation (excluding overlapping auto-skip ranges)
+ * - Timeline hover lookup, POI highlights, chapters, and full-video / AIGC labels
  */
 export class PlaybackEngine {
   private segments: SkipSegment[] = [];
@@ -69,10 +86,12 @@ export class PlaybackEngine {
   private readonly unskippedUuids = new Set<string>();
   private readonly dismissedPromptUuids = new Set<string>();
   private readonly manuallyUnmutedUuids = new Set<string>();
+  private readonly locallyHiddenUuids = new Set<string>();
 
   private activeMutedUuid: string | null = null;
   private preMuteUserState: boolean | null = null;
   private lastAutoSkipped: SkipSegment | null = null;
+  private previewRange: PreviewRange | null = null;
   private lastTickTime = 0;
 
   setSegments(
@@ -93,9 +112,11 @@ export class PlaybackEngine {
     this.unskippedUuids.clear();
     this.dismissedPromptUuids.clear();
     this.manuallyUnmutedUuids.clear();
+    this.locallyHiddenUuids.clear();
     this.activeMutedUuid = null;
     this.preMuteUserState = null;
     this.lastAutoSkipped = null;
+    this.previewRange = null;
     this.lastTickTime = 0;
   }
 
@@ -104,37 +125,142 @@ export class PlaybackEngine {
   }
 
   getVisibleSegments(): SkipSegment[] {
-    return this.segments.filter((seg) => (this.behaviors[seg.category] ?? 'show_only') !== 'ignore');
+    return this.segments.filter(
+      (seg) =>
+        !this.locallyHiddenUuids.has(seg.UUID) &&
+        (this.behaviors[seg.category] ?? 'show_only') !== 'ignore',
+    );
+  }
+
+  isLocallyHidden(uuid: string): boolean {
+    return this.locallyHiddenUuids.has(uuid);
+  }
+
+  /**
+   * Locally hides a bad segment after user downvotes it (matching upstream SponsorBlock UX).
+   * Returns segment start time if the segment was just skipped so caller can revert cleanly.
+   */
+  hideSegmentLocally(uuid: string): number | null {
+    this.locallyHiddenUuids.add(uuid);
+    this.dismissedPromptUuids.add(uuid);
+    if (this.lastAutoSkipped?.UUID === uuid) {
+      const start = this.lastAutoSkipped.segment[0];
+      this.lastAutoSkipped = null;
+      this.skippedUuids.delete(uuid);
+      return start;
+    }
+    return null;
+  }
+
+  unhideSegmentLocally(uuid: string): void {
+    this.locallyHiddenUuids.delete(uuid);
   }
 
   getFullVideoLabels(): SkipSegment[] {
-    return this.segments.filter(
-      (seg) =>
-        seg.actionType === 'full' && (this.behaviors[seg.category] ?? 'show_only') !== 'ignore',
-    );
+    return this.getVisibleSegments().filter((seg) => seg.actionType === 'full');
   }
 
   getPrimaryPoi(): SkipSegment | null {
-    const pois = this.segments.filter(
-      (seg) =>
-        seg.actionType === 'poi' && (this.behaviors[seg.category] ?? 'show_only') !== 'ignore',
-    );
+    const pois = this.getVisibleSegments().filter((seg) => seg.actionType === 'poi');
     if (pois.length === 0) return null;
     return pois.sort((a, b) => b.votes - a.votes)[0] ?? null;
   }
 
   getChapters(): SkipSegment[] {
-    return this.segments
-      .filter(
-        (seg) =>
-          seg.actionType === 'chapter' &&
-          (this.behaviors[seg.category] ?? 'show_only') !== 'ignore',
-      )
+    return this.getVisibleSegments()
+      .filter((seg) => seg.actionType === 'chapter')
       .sort((a, b) => a.segment[0] - b.segment[0]);
   }
 
   getLastAutoSkipped(): SkipSegment | null {
     return this.lastAutoSkipped;
+  }
+
+  /**
+   * Finds all visible timeline segments at a hovered seekbar timestamp,
+   * prioritizing POI highlights, then shorter skip/mute segments, then chapters.
+   */
+  getSegmentsAtTime(timeSec: number, duration: number): SkipSegment[] {
+    const poiTolerance = Math.max(1.2, duration * 0.008);
+    const matches: SkipSegment[] = [];
+    for (const seg of this.getVisibleSegments()) {
+      if (seg.actionType === 'full') continue;
+      if (seg.actionType === 'poi') {
+        if (Math.abs(timeSec - seg.segment[0]) <= poiTolerance) {
+          matches.push(seg);
+        }
+        continue;
+      }
+      if (timeSec >= seg.segment[0] && timeSec <= seg.segment[1]) {
+        matches.push(seg);
+      }
+    }
+    return matches.sort((a, b) => {
+      const rank = (s: SkipSegment) =>
+        s.actionType === 'poi' ? 0 : s.actionType === 'chapter' ? 2 : 1;
+      if (rank(a) !== rank(b)) return rank(a) - rank(b);
+      return a.segment[1] - a.segment[0] - (b.segment[1] - b.segment[0]);
+    });
+  }
+
+  /**
+   * Computes video net duration after subtracting the merged union of all auto-skipped segments.
+   */
+  computeNetDuration(videoDuration: number): NetDurationSummary {
+    if (!Number.isFinite(videoDuration) || videoDuration <= 0) {
+      return { totalDuration: 0, netDuration: 0, autoSkippedSeconds: 0 };
+    }
+    const intervals: Array<[number, number]> = [];
+    for (const seg of this.getVisibleSegments()) {
+      if (seg.actionType !== 'skip') continue;
+      if ((this.behaviors[seg.category] ?? 'show_only') !== 'auto_skip') continue;
+      const start = Math.max(0, Math.min(videoDuration, seg.segment[0]));
+      const end = Math.max(start, Math.min(videoDuration, seg.segment[1]));
+      if (end > start) {
+        intervals.push([start, end]);
+      }
+    }
+    if (intervals.length === 0) {
+      return { totalDuration: videoDuration, netDuration: videoDuration, autoSkippedSeconds: 0 };
+    }
+
+    intervals.sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [intervals[0]!];
+    for (let i = 1; i < intervals.length; i += 1) {
+      const [s, e] = intervals[i]!;
+      const last = merged[merged.length - 1]!;
+      if (s <= last[1]) {
+        last[1] = Math.max(last[1], e);
+      } else {
+        merged.push([s, e]);
+      }
+    }
+    let skipped = 0;
+    for (const [s, e] of merged) {
+      skipped += e - s;
+    }
+    return {
+      totalDuration: videoDuration,
+      netDuration: Math.max(0, videoDuration - skipped),
+      autoSkippedSeconds: skipped,
+    };
+  }
+
+  /**
+   * Starts a segment transition preview: returns the lead-in timestamp (`start - 2s`),
+   * and `tick()` will perform a single simulated jump from `start` -> `end`.
+   */
+  armPreviewTransition(start: number, end: number): number {
+    if (end <= start) {
+      this.previewRange = null;
+      return Math.max(0, start);
+    }
+    this.previewRange = { start, end, jumped: false };
+    return Math.max(0, start - 2.0);
+  }
+
+  clearPreviewTransition(): void {
+    this.previewRange = null;
   }
 
   /**
@@ -156,15 +282,24 @@ export class PlaybackEngine {
    * Undoes the skip of a segment: suppresses future auto-skip for this pass
    * and returns the segment start time to seek back to.
    */
-  undoSkip(uuid: string): number | null {
+  undoSkip(uuid: string): { targetTime: number; segment: SkipSegment } | null {
     const seg = this.segments.find((s) => s.UUID === uuid);
     if (!seg) return null;
     this.unskippedUuids.add(uuid);
     this.skippedUuids.delete(uuid);
-    if (this.lastAutoSkipped?.UUID === uuid) {
-      this.lastAutoSkipped = null;
-    }
-    return seg.segment[0];
+    return { targetTime: seg.segment[0], segment: seg };
+  }
+
+  /**
+   * Re-skips a previously undone segment (for the "Reskip" button on an unskipped toast).
+   */
+  reskip(uuid: string): { targetTime: number; segment: SkipSegment } | null {
+    const seg = this.segments.find((s) => s.UUID === uuid);
+    if (!seg) return null;
+    this.unskippedUuids.delete(uuid);
+    this.skippedUuids.add(uuid);
+    this.lastAutoSkipped = seg;
+    return { targetTime: seg.segment[1], segment: seg };
   }
 
   /**
@@ -214,8 +349,37 @@ export class PlaybackEngine {
 
     const activeChapter = this.findActiveChapter(currentTime);
 
+    // 0. Handle active draft transition preview before normal segment rules.
+    if (this.previewRange) {
+      const pr = this.previewRange;
+      if (!pr.jumped && currentTime >= pr.start && currentTime < pr.end - 0.1) {
+        pr.jumped = true;
+        this.previewRange = null;
+        return {
+          seekTo:
+            options.videoDuration > 0
+              ? Math.min(pr.end, Math.max(0, options.videoDuration - 0.05))
+              : pr.end,
+          manualPrompt: null,
+          activeMute: null,
+          activeChapter,
+          previewJumped: true,
+        };
+      }
+      if (currentTime > pr.end + 1.0 || currentTime < pr.start - 5.0) {
+        this.previewRange = null;
+      }
+      return {
+        manualPrompt: null,
+        activeMute: null,
+        activeChapter,
+      };
+    }
+
+    const visible = this.getVisibleSegments();
+
     // 1. Evaluate auto-skip segments first (skip takes precedence over mute/prompts).
-    for (const seg of this.segments) {
+    for (const seg of visible) {
       if (seg.actionType !== 'skip') continue;
       const behavior = this.behaviors[seg.category] ?? 'show_only';
       if (behavior !== 'auto_skip') continue;
@@ -223,8 +387,7 @@ export class PlaybackEngine {
 
       const [start, end] = seg.segment;
       if (currentTime >= start && currentTime < end - 0.15) {
-        // Chain adjacent/overlapping auto-skip segments to avoid double jumps.
-        const chainedEnd = this.resolveChainedSkipEnd(end);
+        const chainedEnd = this.resolveChainedSkipEnd(end, visible);
         const safeTarget =
           options.videoDuration > 0
             ? Math.min(chainedEnd, Math.max(0, options.videoDuration - 0.05))
@@ -243,7 +406,7 @@ export class PlaybackEngine {
 
     // 2. Evaluate mute segments (either server actionType === 'mute' or user behavior === 'mute').
     let matchedMute: SkipSegment | null = null;
-    for (const seg of this.segments) {
+    for (const seg of visible) {
       if (seg.actionType !== 'mute' && seg.actionType !== 'skip') continue;
       const behavior = this.behaviors[seg.category] ?? 'show_only';
       if (behavior === 'ignore' || behavior === 'show_only') continue;
@@ -270,7 +433,6 @@ export class PlaybackEngine {
         desiredMuted = true;
       }
     } else if (this.activeMutedUuid !== null) {
-      // Leaving muted segment: restore previous user mute state.
       const restoreTo = this.preMuteUserState ?? false;
       this.activeMutedUuid = null;
       this.preMuteUserState = null;
@@ -281,7 +443,7 @@ export class PlaybackEngine {
 
     // 3. Evaluate manual skip prompt segments.
     let manualPrompt: SkipSegment | null = null;
-    for (const seg of this.segments) {
+    for (const seg of visible) {
       if (seg.actionType !== 'skip') continue;
       const behavior = this.behaviors[seg.category] ?? 'show_only';
       if (behavior !== 'manual_skip') continue;
@@ -302,12 +464,12 @@ export class PlaybackEngine {
     };
   }
 
-  private resolveChainedSkipEnd(initialEnd: number): number {
+  private resolveChainedSkipEnd(initialEnd: number, visible: readonly SkipSegment[]): number {
     let target = initialEnd;
     let expanded = true;
     while (expanded) {
       expanded = false;
-      for (const seg of this.segments) {
+      for (const seg of visible) {
         if (seg.actionType !== 'skip') continue;
         if ((this.behaviors[seg.category] ?? 'show_only') !== 'auto_skip') continue;
         if (this.unskippedUuids.has(seg.UUID)) continue;

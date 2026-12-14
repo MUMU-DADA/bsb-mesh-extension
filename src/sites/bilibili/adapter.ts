@@ -137,6 +137,7 @@ export class BilibiliAdapter implements SiteAdapter {
   readonly service = 'Bilibili' as const;
   readonly usesCid = true;
   readonly defaultCategories = BILIBILI_CATEGORIES;
+  readonly controlButtonSize = 30;
 
   matchUrl(url: URL): boolean {
     const host = url.hostname.toLowerCase();
@@ -203,9 +204,23 @@ export class BilibiliAdapter implements SiteAdapter {
 
   findProgressBarHost(doc: Document): HTMLElement | null {
     return (
-      doc.querySelector<HTMLElement>('.bpx-player-progress-schedule') ??
+      doc.querySelector<HTMLElement>('.bpx-player-progress') ??
       doc.querySelector<HTMLElement>('.bpx-player-progress-wrap') ??
       doc.querySelector<HTMLElement>('.bilibili-player-video-progress-bar')
+    );
+  }
+
+  findProgressHoverTarget(doc: Document): HTMLElement | null {
+    return (
+      doc.querySelector<HTMLElement>('.bpx-player-progress-wrap') ??
+      this.findProgressBarHost(doc)
+    );
+  }
+
+  findDurationDisplay(doc: Document): HTMLElement | null {
+    return (
+      doc.querySelector<HTMLElement>('.bpx-player-ctrl-time-duration') ??
+      doc.querySelector<HTMLElement>('.bilibili-player-video-time-total')
     );
   }
 

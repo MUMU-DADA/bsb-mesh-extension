@@ -48,11 +48,20 @@ export interface SiteAdapter {
   /** Locates the progress bar track where colored segment overlays are rendered. */
   findProgressBarHost(doc: Document): HTMLElement | null;
 
+  /** Locates the wider seekbar hit-area element for hover tooltip tracking. */
+  findProgressHoverTarget?(doc: Document): HTMLElement | null;
+
+  /** Locates the player's duration label element to show net duration next to it. */
+  findDurationDisplay?(doc: Document): HTMLElement | null;
+
   /** Locates the player wrapper element (persists in fullscreen) for Shadow DOM overlays. */
   findPlayerContainer(doc: Document): HTMLElement | null;
 
   /** Locates the player control bar where compact bsb-mesh trigger buttons can be inserted. */
   findControlsBar(doc: Document): HTMLElement | null;
+
+  /** Preferred control-bar visual height in pixels so injected buttons blend naturally. */
+  readonly controlButtonSize?: number;
 
   /** Subscribes to SPA route / part-switch changes and returns an unsubscribe handle. */
   observeNavigation(onChange: () => void): () => void;

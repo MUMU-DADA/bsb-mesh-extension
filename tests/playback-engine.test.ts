@@ -16,7 +16,7 @@ function seg(overrides: Partial<SkipSegment>): SkipSegment {
 }
 
 describe('PlaybackEngine state machine', () => {
-  it('auto-skips sponsor, chains adjacent segments, supports undo and rewind re-arming', () => {
+  it('auto-skips sponsor, chains adjacent segments, supports undo, reskip, and rewind re-arming', () => {
     const engine = new PlaybackEngine();
     engine.setSegments(
       [
@@ -26,24 +26,26 @@ describe('PlaybackEngine state machine', () => {
       { sponsor: 'auto_skip' },
     );
 
-    // Before segment
     const before = engine.tick(5, { isAdPlaying: false, currentlyMuted: false, videoDuration: 120 });
     expect(before.seekTo).toBeUndefined();
 
-    // Entering s1 chains right through adjacent s2
     const hit = engine.tick(10.5, { isAdPlaying: false, currentlyMuted: false, videoDuration: 120 });
     expect(hit.seekTo).toBe(30);
     expect(hit.autoSkipped?.UUID).toBe('s1');
 
     // Undo jumps back to 10 and suppresses auto-skip during this pass
-    const undoTime = engine.undoSkip('s1');
-    expect(undoTime).toBe(10);
+    const undo = engine.undoSkip('s1');
+    expect(undo?.targetTime).toBe(10);
     const afterUndo = engine.tick(11, {
       isAdPlaying: false,
       currentlyMuted: false,
       videoDuration: 120,
     });
     expect(afterUndo.seekTo).toBeUndefined();
+
+    // Reskip jumps back to end of s1
+    const reskipped = engine.reskip('s1');
+    expect(reskipped?.targetTime).toBe(20);
 
     // Rewinding well before start re-arms s1
     engine.onSeek(2);
@@ -124,5 +126,40 @@ describe('PlaybackEngine state machine', () => {
 
     const jumped = engine.triggerManualSkip('intro');
     expect(jumped?.targetTime).toBe(15);
+  });
+
+  it('computes merged net duration, hover segment hits, local hide on downvote, and preview cut', () => {
+    const engine = new PlaybackEngine();
+    engine.setSegments(
+      [
+        seg({ UUID: 's1', segment: [10, 30], category: 'sponsor' }),
+        seg({ UUID: 's2', segment: [20, 40], category: 'sponsor' }), // overlaps s1 -> union [10, 40] = 30s
+        seg({ UUID: 'ch', segment: [0, 100], category: 'chapter', actionType: 'chapter', description: 'Main' }),
+      ],
+      { sponsor: 'auto_skip', chapter: 'show_only' },
+    );
+
+    const net = engine.computeNetDuration(100);
+    expect(net.autoSkippedSeconds).toBe(30);
+    expect(net.netDuration).toBe(70);
+
+    // Hover at 25s prioritizes shorter skip segments before enclosing chapter
+    const hits = engine.getSegmentsAtTime(25, 100);
+    expect(hits.map((h) => h.UUID)).toEqual(['s1', 's2', 'ch']);
+
+    // Downvote hides segment locally and reverts if it was just skipped
+    engine.tick(11, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
+    const revertTo = engine.hideSegmentLocally('s1');
+    expect(revertTo).toBe(10);
+    expect(engine.getVisibleSegments().map((s) => s.UUID)).toEqual(['ch', 's2']);
+
+    // Preview transition arms lead-in at start - 2s and simulates jump at start -> end
+    const leadIn = engine.armPreviewTransition(50, 65);
+    expect(leadIn).toBe(48);
+    const beforeCut = engine.tick(49, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
+    expect(beforeCut.seekTo).toBeUndefined();
+    const atCut = engine.tick(50.1, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
+    expect(atCut.seekTo).toBe(65);
+    expect(atCut.previewJumped).toBe(true);
   });
 });
