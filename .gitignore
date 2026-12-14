@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# WXT & build artifacts
+.wxt/
+.output/
+dist/
+
+# Test & coverage
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

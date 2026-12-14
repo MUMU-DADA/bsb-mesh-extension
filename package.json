@@ -1,0 +1,31 @@
+{
+  "name": "bsb-mesh-extension",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Decentralized multi-site browser extension for bsb-mesh (Bilibili, YouTube, and extensible site adapters).",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox",
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox",
+    "build:all": "wxt build && wxt build -b firefox",
+    "zip": "wxt zip",
+    "zip:firefox": "wxt zip -b firefox",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "postinstall": "wxt prepare"
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1",
+    "vitest": "^5.1.2",
+    "wxt": "^0.21.5"
+  }
+}
