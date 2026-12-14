@@ -1,9 +1,12 @@
+import { DEFAULT_KEYBINDS, type KeybindConfig } from '../core/keybinds';
 import { MAINNET_PROFILE, type NetworkProfile } from '../core/networks';
 import type {
   BuiltinCategory,
   CategoryBehavior,
+  LocalStats,
   MeshNodeRecord,
   SegmentCategory,
+  ServiceName,
 } from '../core/types';
 
 export type LocaleCode = 'zh-CN' | 'en';
@@ -12,8 +15,19 @@ export interface ExtensionSettings {
   enabled: boolean;
   locale: LocaleCode;
   activeNetwork: NetworkProfile;
+  customNetworks: NetworkProfile[];
+  customNodes: string[];
   pinnedNodeUrl: string | null;
+  /** Per-site enable toggles; absent keys default to true so future sites auto-enable. */
+  enabledSites: Record<ServiceName, boolean>;
   categoryBehaviors: Partial<Record<SegmentCategory, CategoryBehavior>>;
+  showProgressBarSegments: boolean;
+  showFullVideoLabels: boolean;
+  showPlayerButtons: boolean;
+  noticeDurationMs: number;
+  /** Report anonymous segment skip counts to `/api/viewedVideoSponsorTime`. */
+  trackSkipViews: boolean;
+  keybinds: KeybindConfig;
   /** Local anonymous SponsorBlock/BSB userID (generated lazily on first write/setup). */
   userId: string | null;
 }
@@ -26,6 +40,7 @@ export interface MeshPoolState {
 export const STORAGE_KEYS = {
   SETTINGS: 'bsb_mesh_settings_v1',
   MESH_POOL: 'bsb_mesh_pool_v1',
+  LOCAL_STATS: 'bsb_mesh_local_stats_v1',
 } as const;
 
 export const DEFAULT_CATEGORY_BEHAVIORS: Record<BuiltinCategory, CategoryBehavior> = {
@@ -54,8 +69,56 @@ export function createDefaultSettings(): ExtensionSettings {
     enabled: true,
     locale: 'zh-CN',
     activeNetwork: MAINNET_PROFILE,
+    customNetworks: [],
+    customNodes: [],
     pinnedNodeUrl: null,
+    enabledSites: {
+      Bilibili: true,
+      YouTube: true,
+    },
     categoryBehaviors: { ...DEFAULT_CATEGORY_BEHAVIORS },
+    showProgressBarSegments: true,
+    showFullVideoLabels: true,
+    showPlayerButtons: true,
+    noticeDurationMs: 5_000,
+    trackSkipViews: true,
+    keybinds: { ...DEFAULT_KEYBINDS },
     userId: null,
+  };
+}
+
+export function createDefaultLocalStats(): LocalStats {
+  return {
+    totalSkips: 0,
+    totalSavedSeconds: 0,
+  };
+}
+
+/** Merges persisted partial settings safely with defaults across version upgrades. */
+export function mergeSettingsWithDefaults(
+  raw: Partial<ExtensionSettings> | undefined,
+): ExtensionSettings {
+  const defaults = createDefaultSettings();
+  if (!raw) {
+    return defaults;
+  }
+  return {
+    ...defaults,
+    ...raw,
+    activeNetwork: raw.activeNetwork?.networkId ? raw.activeNetwork : defaults.activeNetwork,
+    customNetworks: Array.isArray(raw.customNetworks) ? raw.customNetworks : defaults.customNetworks,
+    customNodes: Array.isArray(raw.customNodes) ? raw.customNodes : defaults.customNodes,
+    enabledSites: {
+      ...defaults.enabledSites,
+      ...(raw.enabledSites ?? {}),
+    },
+    categoryBehaviors: {
+      ...defaults.categoryBehaviors,
+      ...(raw.categoryBehaviors ?? {}),
+    },
+    keybinds: {
+      ...defaults.keybinds,
+      ...(raw.keybinds ?? {}),
+    },
   };
 }

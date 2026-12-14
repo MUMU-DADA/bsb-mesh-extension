@@ -52,10 +52,27 @@ export interface SkipSegment {
   cid?: string;
 }
 
+export interface DraftSegment {
+  id: string;
+  start: number;
+  end: number;
+  category: SegmentCategory;
+  actionType: ActionType;
+  description: string;
+}
+
 export interface HashedVideoResult {
   videoID: string;
   hash: string;
   segments: SkipSegment[];
+}
+
+export interface LockCategoryItem {
+  videoID?: string;
+  hash?: string;
+  categories: SegmentCategory[];
+  reason?: string;
+  actionTypes?: ActionType[];
 }
 
 export interface ServiceCapability {
@@ -136,6 +153,8 @@ export interface MeshNodeRecord {
   readOnly: boolean;
   bridgeCountsInFull: boolean;
   enabledServices: ServiceName[];
+  siteRootsXor?: Record<string, string>;
+  globalRootXor?: string;
   lagEvents: number;
   rttMs: number | null;
   consecutiveFailures: number;
@@ -149,4 +168,40 @@ export interface MediaContext {
   cid?: string;
   url: string;
   isLive?: boolean;
+  partIndex?: number;
+}
+
+export interface UserInfoResponse {
+  userID?: string;
+  userName?: string;
+  minutesSaved?: number;
+  segmentCount?: number;
+  ignoredSegmentCount?: number;
+  viewCount?: number;
+  ignoredViewCount?: number;
+  warnings?: number;
+  warningReason?: string;
+  reputation?: number;
+  vip?: boolean;
+  lastSegmentID?: string | null;
+}
+
+export interface ConsensusNodeSample {
+  url: string;
+  nodeName: string;
+  siteRootsXor: Record<string, string>;
+  globalRootXor: string;
+}
+
+export interface ConsensusCheckResult {
+  checkedAt: number;
+  consistent: boolean;
+  comparedNodes: number;
+  samples: ConsensusNodeSample[];
+  mismatches: string[];
+}
+
+export interface LocalStats {
+  totalSkips: number;
+  totalSavedSeconds: number;
 }

@@ -1,5 +1,5 @@
 import type { MediaContext, SegmentCategory } from '../../core/types';
-import type { SiteAdapter } from '../adapter';
+import type { PlayableVideoElement, SiteAdapter } from '../adapter';
 
 /** Mirrors YOUTUBE_CATEGORIES in bsb-mesh/src/sites.rs. */
 export const YOUTUBE_CATEGORIES: readonly SegmentCategory[] = [
@@ -60,35 +60,76 @@ export class YouTubeAdapter implements SiteAdapter {
   }
 
   isAdPlaying(doc: Document): boolean {
-    const player = doc.querySelector('.html5-video-player');
+    const player = doc.querySelector('#movie_player, .html5-video-player');
     if (!player) {
       return false;
     }
     return (
       player.classList.contains('ad-showing') ||
-      player.classList.contains('ad-interrupting')
+      player.classList.contains('ad-interrupting') ||
+      Boolean(player.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout'))
     );
   }
 
-  findVideoElement(doc: Document): HTMLVideoElement | null {
+  findVideoElement(doc: Document): PlayableVideoElement | null {
+    if (window.location.pathname.startsWith('/shorts/')) {
+      const shortsVideo = doc.querySelector<PlayableVideoElement>(
+        'ytd-reel-video-renderer[is-active] video.html5-main-video, ytd-reel-video-renderer[is-active] video',
+      );
+      if (shortsVideo) return shortsVideo;
+    }
     return (
-      doc.querySelector<HTMLVideoElement>('video.html5-main-video') ??
-      doc.querySelector<HTMLVideoElement>('#movie_player video') ??
-      doc.querySelector<HTMLVideoElement>('video')
+      doc.querySelector<PlayableVideoElement>('#movie_player video.html5-main-video') ??
+      doc.querySelector<PlayableVideoElement>('video.html5-main-video') ??
+      doc.querySelector<PlayableVideoElement>('#movie_player video')
     );
   }
 
   findProgressBarHost(doc: Document): HTMLElement | null {
-    return doc.querySelector<HTMLElement>('.ytp-progress-list');
+    return (
+      doc.querySelector<HTMLElement>('#movie_player .ytp-progress-list') ??
+      doc.querySelector<HTMLElement>('.ytp-progress-list')
+    );
+  }
+
+  findPlayerContainer(doc: Document): HTMLElement | null {
+    if (window.location.pathname.startsWith('/shorts/')) {
+      const shortsPlayer = doc.querySelector<HTMLElement>(
+        'ytd-reel-video-renderer[is-active] #player-container, ytd-reel-video-renderer[is-active]',
+      );
+      if (shortsPlayer) return shortsPlayer;
+    }
+    return (
+      doc.querySelector<HTMLElement>('#movie_player') ??
+      doc.querySelector<HTMLElement>('.html5-video-player')
+    );
+  }
+
+  findControlsBar(doc: Document): HTMLElement | null {
+    return doc.querySelector<HTMLElement>('#movie_player .ytp-right-controls');
   }
 
   observeNavigation(onChange: () => void): () => void {
-    const handler = () => onChange();
-    window.addEventListener('yt-navigate-finish', handler);
-    window.addEventListener('popstate', handler);
+    let lastHref = window.location.href;
+    const check = () => {
+      if (window.location.href !== lastHref) {
+        lastHref = window.location.href;
+        onChange();
+      }
+    };
+    const forceEmit = () => {
+      lastHref = window.location.href;
+      onChange();
+    };
+    window.addEventListener('yt-navigate-finish', forceEmit);
+    window.addEventListener('yt-page-data-updated', check);
+    window.addEventListener('popstate', check);
+    const timer = window.setInterval(check, 500);
     return () => {
-      window.removeEventListener('yt-navigate-finish', handler);
-      window.removeEventListener('popstate', handler);
+      window.removeEventListener('yt-navigate-finish', forceEmit);
+      window.removeEventListener('yt-page-data-updated', check);
+      window.removeEventListener('popstate', check);
+      window.clearInterval(timer);
     };
   }
 }

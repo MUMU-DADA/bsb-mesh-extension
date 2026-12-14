@@ -1,12 +1,23 @@
 import type { MediaContext, SegmentCategory, ServiceName } from '../core/types';
 
 /**
+ * Unified playable media handle (supports standard HTMLVideoElement as well as
+ * Bilibili's custom `<bwp-video>` WASM video element).
+ */
+export interface PlayableVideoElement extends HTMLElement {
+  currentTime: number;
+  duration: number;
+  muted: boolean;
+  paused: boolean;
+}
+
+/**
  * Pluggable site adapter contract.
  *
  * Adding support for a new video site only requires implementing this interface,
- * registering it in `src/sites/index.ts`, and wiring a content-script match entry.
- * Mesh routing, hash-prefix queries, playback skip logic, and Shadow DOM overlays
- * remain completely site-agnostic.
+ * registering it in `src/sites/index.ts`, and adding a lightweight content-script entry.
+ * Mesh routing, hash-prefix queries, playback skip logic, Shadow DOM UI, and
+ * segment submission remain completely site-agnostic.
  */
 export interface SiteAdapter {
   /** Canonical service name matching bsb-mesh `src/sites.rs` (e.g. "Bilibili", "YouTube"). */
@@ -19,17 +30,29 @@ export interface SiteAdapter {
   /** Returns true if this adapter handles the given URL. */
   matchUrl(url: URL): boolean;
 
-  /** Extracts canonical videoId (and optional cid) from the current page. */
+  /** Synchronously extracts canonical videoId (and optional partIndex/cid) from URL/DOM. */
   extractMediaContext(url: URL, doc?: Document): MediaContext | null;
+
+  /**
+   * Optional asynchronous refinement (e.g. resolving Bilibili multi-part `cid`
+   * after SPA navigation without reloading the document).
+   */
+  resolveMediaContext?(base: MediaContext, doc: Document): Promise<MediaContext>;
 
   /** Returns true when a platform pre-roll/mid-roll ad is playing (skip engine must pause). */
   isAdPlaying(doc: Document): boolean;
 
-  /** Locates the active primary <video> element for the main player. */
-  findVideoElement(doc: Document): HTMLVideoElement | null;
+  /** Locates the active primary playable video element. */
+  findVideoElement(doc: Document): PlayableVideoElement | null;
 
-  /** Locates the progress bar container where segment markers should be rendered. */
+  /** Locates the progress bar track where colored segment overlays are rendered. */
   findProgressBarHost(doc: Document): HTMLElement | null;
+
+  /** Locates the player wrapper element (persists in fullscreen) for Shadow DOM overlays. */
+  findPlayerContainer(doc: Document): HTMLElement | null;
+
+  /** Locates the player control bar where compact bsb-mesh trigger buttons can be inserted. */
+  findControlsBar(doc: Document): HTMLElement | null;
 
   /** Subscribes to SPA route / part-switch changes and returns an unsubscribe handle. */
   observeNavigation(onChange: () => void): () => void;

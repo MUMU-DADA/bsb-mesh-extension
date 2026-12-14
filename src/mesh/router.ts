@@ -1,4 +1,6 @@
 import type {
+  ConsensusCheckResult,
+  ConsensusNodeSample,
   FedNetworkSnapshot,
   MeshNodeRecord,
   NodeCapabilities,
@@ -26,7 +28,10 @@ export function normalizeNodeUrl(raw: string, allowLoopbackHttp = false): string
       parsed.hostname === '127.0.0.1' ||
       parsed.hostname === 'localhost' ||
       parsed.hostname === '[::1]';
-    if (parsed.protocol !== 'https:' && !(allowLoopbackHttp && parsed.protocol === 'http:' && isLoopback)) {
+    if (
+      parsed.protocol !== 'https:' &&
+      !(allowLoopbackHttp && parsed.protocol === 'http:' && isLoopback)
+    ) {
       return null;
     }
     if (parsed.username || parsed.password) {
@@ -39,14 +44,17 @@ export function normalizeNodeUrl(raw: string, allowLoopbackHttp = false): string
   }
 }
 
-export function createSeedNodeRecord(url: string): MeshNodeRecord {
+export function createSeedNodeRecord(
+  url: string,
+  source: MeshNodeRecord['source'] = 'seed',
+): MeshNodeRecord {
   return {
     url,
-    source: 'seed',
+    source,
     established: true,
-    isAnchor: true,
+    isAnchor: source === 'seed',
     readOnly: false,
-    bridgeCountsInFull: true,
+    bridgeCountsInFull: source === 'seed',
     enabledServices: [],
     lagEvents: 0,
     rttMs: null,
@@ -83,6 +91,8 @@ export function applyProbeSnapshot(
     readOnly: capabilities?.readOnly ?? false,
     bridgeCountsInFull: snapshot.trust.bridge_counts_in_full,
     enabledServices: capabilities?.enabledServices ?? snapshot.self_node.enabled_services,
+    siteRootsXor: snapshot.reconcile?.site_roots_xor,
+    globalRootXor: snapshot.reconcile?.global_root_xor,
     lagEvents: 0,
     rttMs: Math.max(0, Math.round(rttMs)),
     consecutiveFailures: 0,
@@ -162,5 +172,69 @@ export function recordNodeFailure(node: MeshNodeRecord, now: number = Date.now()
     consecutiveFailures,
     lastCheckedAt: now,
     cooldownUntil: now + backoffMs,
+  };
+}
+
+/**
+ * Cross-checks cryptographic reconciliation roots (`global_root_xor` & per-site `site_roots_xor`)
+ * across multiple healthy nodes to detect split-brain or dishonest nodes.
+ */
+export function evaluateRootConsensus(
+  nodes: readonly MeshNodeRecord[],
+  now: number = Date.now(),
+): ConsensusCheckResult {
+  const samples: ConsensusNodeSample[] = [];
+  for (const node of nodes) {
+    if (
+      node.consecutiveFailures === 0 &&
+      node.established &&
+      node.globalRootXor &&
+      node.siteRootsXor
+    ) {
+      samples.push({
+        url: node.url,
+        nodeName: node.nodeName || node.url,
+        globalRootXor: node.globalRootXor,
+        siteRootsXor: node.siteRootsXor,
+      });
+    }
+  }
+
+  if (samples.length < 2) {
+    return {
+      checkedAt: now,
+      consistent: true,
+      comparedNodes: samples.length,
+      samples,
+      mismatches: [],
+    };
+  }
+
+  const baseline = samples[0]!;
+  const mismatches: string[] = [];
+
+  for (let i = 1; i < samples.length; i += 1) {
+    const sample = samples[i]!;
+    if (sample.globalRootXor !== baseline.globalRootXor) {
+      mismatches.push(
+        `global_root_xor mismatch: ${baseline.nodeName} vs ${sample.nodeName}`,
+      );
+    }
+    for (const [site, root] of Object.entries(sample.siteRootsXor)) {
+      const baseRoot = baseline.siteRootsXor[site];
+      if (baseRoot && baseRoot !== root) {
+        mismatches.push(
+          `${site} site_roots_xor mismatch: ${baseline.nodeName} vs ${sample.nodeName}`,
+        );
+      }
+    }
+  }
+
+  return {
+    checkedAt: now,
+    consistent: mismatches.length === 0,
+    comparedNodes: samples.length,
+    samples,
+    mismatches,
   };
 }

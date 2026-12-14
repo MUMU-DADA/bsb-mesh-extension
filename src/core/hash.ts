@@ -1,4 +1,4 @@
-import type { ActionType, SegmentCategory, ServiceName } from './types';
+import type { ActionType, SegmentCategory, ServiceName, SkipSegment } from './types';
 
 export const DEFAULT_HASH_PREFIX_LENGTH = 4;
 
@@ -34,12 +34,15 @@ export interface SkipSegmentsQueryParams {
   service: ServiceName;
   categories: readonly SegmentCategory[];
   actionTypes: readonly ActionType[];
-  cid?: string;
 }
 
 /**
  * Builds a canonicalized query string with sorted parameters so identical
  * requests maximize Cloudflare edge cache hit ratios on bsb-mesh nodes.
+ *
+ * Note: `cid` is intentionally omitted from hash-prefix URLs because bsb-mesh
+ * returns per-segment `cid` metadata inside the cached prefix response, and
+ * the client filters locally via `filterSegmentsByCid`.
  */
 export function buildCanonicalSkipSegmentsPath(
   prefix: string,
@@ -56,9 +59,36 @@ export function buildCanonicalSkipSegmentsPath(
     search.append('actionType', action);
   }
   search.set('service', params.service);
-  if (params.cid) {
-    search.set('cid', params.cid);
-  }
 
   return `/api/skipSegments/${encodeURIComponent(prefix.toLowerCase())}?${search.toString()}`;
+}
+
+/**
+ * Filters segments for multi-part sites (`usesCid=true`, such as Bilibili).
+ * Segments with an empty `cid` (legacy single-part or full-video labels) are kept.
+ */
+export function filterSegmentsByCid(
+  segments: readonly SkipSegment[],
+  cid: string | undefined,
+  usesCid: boolean,
+): SkipSegment[] {
+  if (!usesCid || !cid) {
+    return [...segments];
+  }
+  return segments.filter((seg) => !seg.cid || seg.cid === cid || seg.actionType === 'full');
+}
+
+/**
+ * Generates a high-entropy 36-character anonymous userID compatible with
+ * SponsorBlock / BilibiliSponsorBlock / bsb-mesh (`8..=256` characters).
+ */
+export function generateUserId(): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = new Uint8Array(36);
+  crypto.getRandomValues(bytes);
+  let id = '';
+  for (const b of bytes) {
+    id += alphabet[b % alphabet.length];
+  }
+  return id;
 }

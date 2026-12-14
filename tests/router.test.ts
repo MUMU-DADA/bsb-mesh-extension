@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MAINNET_PROFILE } from '../src/core/networks';
 import type { MeshNodeRecord } from '../src/core/types';
 import {
+  evaluateRootConsensus,
   normalizeNodeUrl,
   rankNodesForRequest,
   recordNodeFailure,
@@ -26,7 +27,7 @@ function makeNode(overrides: Partial<MeshNodeRecord>): MeshNodeRecord {
   };
 }
 
-describe('mesh node router', () => {
+describe('mesh node router & consensus verification', () => {
   it('normalizes HTTPS URLs and blocks insecure remote HTTP', () => {
     expect(normalizeNodeUrl('https://bsb-mesh01.mumudada.xyz/')).toBe(
       'https://bsb-mesh01.mumudada.xyz',
@@ -65,7 +66,6 @@ describe('mesh node router', () => {
 
     const nodes = [fastReadOnlyCommunity, slowAnchor, communityWritable, wrongNetwork];
 
-    // Read on Bilibili picks fastest healthy node even if readOnly.
     const biliReads = rankNodesForRequest(nodes, {
       service: 'Bilibili',
       intent: 'read',
@@ -78,7 +78,6 @@ describe('mesh node router', () => {
       'https://anchor.example.com',
     ]);
 
-    // Read on YouTube skips Bilibili-only node.
     const ytReads = rankNodesForRequest(nodes, {
       service: 'YouTube',
       intent: 'read',
@@ -90,7 +89,6 @@ describe('mesh node router', () => {
       'https://anchor.example.com',
     ]);
 
-    // Write excludes readOnly and prefers bridgeCountsInFull anchor ahead of faster community bridge.
     const writes = rankNodesForRequest(nodes, {
       service: 'Bilibili',
       intent: 'write',
@@ -112,5 +110,33 @@ describe('mesh node router', () => {
     const f2 = recordNodeFailure(f1, 30_000);
     expect(f2.consecutiveFailures).toBe(2);
     expect(f2.cooldownUntil).toBe(60_000);
+  });
+
+  it('detects matching and mismatched cross-node root hashes', () => {
+    const n1 = makeNode({
+      url: 'https://bsb-mesh01.mumudada.xyz',
+      nodeName: 'bsb-mesh01',
+      globalRootXor: 'aaaa',
+      siteRootsXor: { Bilibili: '1111', YouTube: '2222' },
+    });
+    const n2 = makeNode({
+      url: 'https://bsb-mesh02.mumudada.xyz',
+      nodeName: 'bsb-mesh02',
+      globalRootXor: 'aaaa',
+      siteRootsXor: { Bilibili: '1111', YouTube: '2222' },
+    });
+    const okRes = evaluateRootConsensus([n1, n2]);
+    expect(okRes.consistent).toBe(true);
+    expect(okRes.comparedNodes).toBe(2);
+
+    const rogue = makeNode({
+      url: 'https://rogue.example.com',
+      nodeName: 'rogue',
+      globalRootXor: 'aaaa',
+      siteRootsXor: { Bilibili: 'deadbeef', YouTube: '2222' },
+    });
+    const badRes = evaluateRootConsensus([n1, rogue]);
+    expect(badRes.consistent).toBe(false);
+    expect(badRes.mismatches.length).toBeGreaterThan(0);
   });
 });
