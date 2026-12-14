@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { FrameRateDetector } from '../core/frame-timing';
+import { DEFAULT_VIDEO_FPS, FrameRateDetector, stepByFrames } from '../core/frame-timing';
 import { isEditableEventTarget, matchesKeybind } from '../core/keybinds';
 import { makePreviewKey, PlaybackEngine, type PreviewMode } from '../core/playback-engine';
 import type {
@@ -13,6 +13,8 @@ import { getMessages } from '../i18n';
 import type {
   FetchSegmentsResponse,
   SubmitSegmentsResponse,
+  TabContentRequest,
+  TabVideoStateResponse,
   VoteSegmentResponse,
 } from '../messaging/protocol';
 import {
@@ -20,6 +22,7 @@ import {
   mergeSettingsWithDefaults,
   STORAGE_KEYS,
   type ExtensionSettings,
+  type PersistedVideoDrafts,
 } from '../storage/schema';
 import { clearPlayerControlButtons, syncPlayerControlButtons } from '../ui/player-controls';
 import { PLAYER_OVERLAY_CSS } from '../ui/player-overlay.css';
@@ -36,6 +39,7 @@ import {
 } from '../ui/progress-overlay';
 import { mountShadowHost } from '../ui/shadow-host';
 import type {
+  ChannelInfo,
   PlayableVideoElement,
   SiteAdapter,
   VideoFrameCallbackMetadataLike,
@@ -43,6 +47,8 @@ import type {
 
 const OVERLAY_HOST_ID = 'bsb-mesh-overlay-host';
 const ALL_ACTIONS: ActionType[] = ['skip', 'mute', 'full', 'poi', 'chapter'];
+const MAX_PERSISTED_DRAFT_VIDEOS = 40;
+const DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
  * Site-agnostic playback & player-UI coordinator.
@@ -72,6 +78,9 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   let precisionTimerRate = 1;
 
   let lockedCategories: SegmentCategory[] = [];
+  let lockReasons: Partial<Record<SegmentCategory, string>> = {};
+  let userVotes: Record<string, 'up' | 'down'> = {};
+  let channelInfo: ChannelInfo | null = null;
   let sourceNodeName: string | undefined;
   let sourceRttMs: number | undefined;
 
@@ -100,6 +109,133 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
   const isSiteEnabled = (): boolean =>
     settings.enabled && (settings.enabledSites[adapter.service] ?? true);
+
+  const isChannelWhitelisted = (): boolean =>
+    Boolean(
+      channelInfo &&
+        settings.whitelistedChannels.some(
+          (ch) => ch.service === adapter.service && ch.id === channelInfo!.id,
+        ),
+    );
+
+  const syncEngineOptions = () => {
+    engine.updateOptions({
+      minSkipDurationSec: settings.minSkipDurationSec,
+      channelWhitelisted: isChannelWhitelisted(),
+    });
+  };
+
+  const restoreAudioIfMuted = (restoreState: boolean | null) => {
+    if (restoreState !== null && videoEl && videoEl.muted !== restoreState) {
+      videoEl.muted = restoreState;
+    }
+  };
+
+  const getMediaDraftKey = (ctx: MediaContext | null): string | null =>
+    ctx ? `${adapter.service}|${ctx.videoId}|${adapter.usesCid ? (ctx.cid ?? '') : ''}` : null;
+
+  const persistDraftsForCurrentMedia = async () => {
+    const key = getMediaDraftKey(media);
+    if (!key) return;
+    try {
+      const stored = await browser.storage.local.get(STORAGE_KEYS.DRAFTS);
+      const map = (stored[STORAGE_KEYS.DRAFTS] as Record<string, PersistedVideoDrafts> | undefined) ?? {};
+      const now = Date.now();
+      // Prune expired entries
+      for (const k of Object.keys(map)) {
+        if (!map[k] || now - map[k]!.updatedAt > DRAFT_TTL_MS) {
+          delete map[k];
+        }
+      }
+      if (drafts.length === 0 && pendingMarkStart === null) {
+        delete map[key];
+      } else {
+        map[key] = {
+          drafts: [...drafts],
+          pendingMarkStart,
+          updatedAt: now,
+        };
+        const entries = Object.entries(map).sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+        if (entries.length > MAX_PERSISTED_DRAFT_VIDEOS) {
+          for (const [oldKey] of entries.slice(MAX_PERSISTED_DRAFT_VIDEOS)) {
+            delete map[oldKey];
+          }
+        }
+      }
+      await browser.storage.local.set({ [STORAGE_KEYS.DRAFTS]: map });
+    } catch {
+      // Ignore storage write errors during extension reload.
+    }
+  };
+
+  const restoreDraftsForCurrentMedia = async (gen: number) => {
+    const key = getMediaDraftKey(media);
+    if (!key) return;
+    try {
+      const stored = await browser.storage.local.get(STORAGE_KEYS.DRAFTS);
+      if (gen !== loadGeneration) return;
+      const map = (stored[STORAGE_KEYS.DRAFTS] as Record<string, PersistedVideoDrafts> | undefined) ?? {};
+      const saved = map[key];
+      if (!saved || Date.now() - saved.updatedAt > DRAFT_TTL_MS) return;
+      drafts = Array.isArray(saved.drafts) ? saved.drafts : [];
+      pendingMarkStart = typeof saved.pendingMarkStart === 'number' ? saved.pendingMarkStart : null;
+      // Restored queued skip/mute drafts already passed preview when originally queued.
+      for (const d of drafts) {
+        if (d.actionType === 'skip' || d.actionType === 'mute') {
+          verifiedPreviewKeys.add(makePreviewKey(d.actionType, d.start, d.end));
+        }
+      }
+      syncProgressBar(true);
+      syncControls(true);
+      renderOverlay();
+    } catch {
+      // Ignore storage read errors.
+    }
+  };
+
+  const refreshChannelInfoFromDom = (): boolean => {
+    if (!adapter.extractChannelInfo) return false;
+    const next = adapter.extractChannelInfo(document);
+    if (next?.id === channelInfo?.id && next?.name === channelInfo?.name) {
+      return false;
+    }
+    channelInfo = next;
+    syncEngineOptions();
+    syncNetDuration(true);
+    armPrecisionTimer(true);
+    return true;
+  };
+
+  const handleToggleChannelWhitelist = async () => {
+    if (!channelInfo) return;
+    const exists = isChannelWhitelisted();
+    const nextList = exists
+      ? settings.whitelistedChannels.filter(
+          (ch) => !(ch.service === adapter.service && ch.id === channelInfo!.id),
+        )
+      : [
+          ...settings.whitelistedChannels,
+          {
+            service: adapter.service,
+            id: channelInfo.id,
+            name: channelInfo.name,
+            addedAt: Date.now(),
+          },
+        ];
+    settings = { ...settings, whitelistedChannels: nextList };
+    syncEngineOptions();
+    syncNetDuration(true);
+    armPrecisionTimer(true);
+    renderOverlay();
+    try {
+      await browser.runtime.sendMessage({
+        type: 'SAVE_SETTINGS',
+        patch: { whitelistedChannels: nextList },
+      });
+    } catch {
+      // Settings listener will reconcile on next load.
+    }
+  };
 
   const clearToast = () => {
     toast = null;
@@ -294,6 +430,20 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       if (toast?.segment?.UUID === uuid) {
         clearToast();
       }
+      userVotes = { ...userVotes, [uuid]: 'down' };
+      syncProgressBar(true);
+      syncControls(true);
+      syncNetDuration(true);
+      armPrecisionTimer(true);
+      renderOverlay();
+    } else if (voteType === 'up') {
+      userVotes = { ...userVotes, [uuid]: 'up' };
+      renderOverlay();
+    } else if (voteType === 'undo') {
+      engine.unhideSegmentLocally(uuid);
+      const nextVotes = { ...userVotes };
+      delete nextVotes[uuid];
+      userVotes = nextVotes;
       syncProgressBar(true);
       syncControls(true);
       syncNetDuration(true);
@@ -309,6 +459,16 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         voteType,
         category,
       })) as VoteSegmentResponse;
+      if (res.ok && res.activeVote !== undefined) {
+        const nextVotes = { ...userVotes };
+        if (res.activeVote === null) {
+          delete nextVotes[uuid];
+        } else {
+          nextVotes[uuid] = res.activeVote;
+        }
+        userVotes = nextVotes;
+        renderOverlay();
+      }
       return { ok: res.ok, error: res.error };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -353,6 +513,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       const count = res.eventIds.length || drafts.length;
       drafts = [];
       pendingMarkStart = null;
+      void persistDraftsForCurrentMedia();
       syncProgressBar(true);
       syncControls(true);
       await loadSegmentsForCurrentMedia(true);
@@ -372,6 +533,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     prefillEnd = hi;
     drawerTab = 'submit';
     drawerOpen = true;
+    void persistDraftsForCurrentMedia();
     syncControls(true);
     syncProgressBar(true);
     renderOverlay();
@@ -379,6 +541,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
   const handleCancelMark = () => {
     pendingMarkStart = null;
+    void persistDraftsForCurrentMedia();
     syncControls(true);
     syncProgressBar(true);
     renderOverlay();
@@ -390,6 +553,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       const nowTime = Math.max(0, videoEl.currentTime);
       pendingMarkStart = nowTime;
       prefillStart = nowTime;
+      void persistDraftsForCurrentMedia();
       syncControls(true);
       syncProgressBar(true);
       renderOverlay();
@@ -464,6 +628,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         primaryPoi={engine.getPrimaryPoi()}
         activeChapter={activeChapter}
         lockedCategories={lockedCategories}
+        lockReasons={lockReasons}
+        userVotes={userVotes}
+        categoryColors={settings.categoryColors}
+        channelInfo={channelInfo}
+        isChannelWhitelisted={isChannelWhitelisted()}
         sourceNodeName={sourceNodeName}
         sourceRttMs={sourceRttMs}
         toast={toast}
@@ -499,6 +668,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         onPreviewTransition={handlePreviewTransition}
         onVote={handleVote}
         onRestoreHidden={handleRestoreHidden}
+        onToggleChannelWhitelist={() => void handleToggleChannelWhitelist()}
         onFinishMark={handleFinishMark}
         onCancelMark={handleCancelMark}
         onRefreshSegments={() => void loadSegmentsForCurrentMedia(true)}
@@ -508,12 +678,14 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         }}
         onAddDraft={(draft) => {
           drafts = [...drafts, draft];
+          void persistDraftsForCurrentMedia();
           syncProgressBar(true);
           syncControls(true);
           renderOverlay();
         }}
         onRemoveDraft={(id) => {
           drafts = drafts.filter((d) => d.id !== id);
+          void persistDraftsForCurrentMedia();
           syncProgressBar(true);
           syncControls(true);
           renderOverlay();
@@ -599,7 +771,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     const currentTime = videoEl && Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
     const visible = engine.getVisibleSegments();
 
-    const sig = `${enabled}|${isAd ? 1 : 0}|${Math.round(duration * 10)}|${visible.length}|${drafts.length}|${pendingMarkStart !== null ? Math.round(currentTime) : 'n'}|${progressHost ? 1 : 0}`;
+    const colorSig = Object.entries(settings.categoryColors)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(',');
+    const sig = `${enabled}|${isAd ? 1 : 0}|${Math.round(duration * 10)}|${visible.length}|${drafts.length}|${pendingMarkStart !== null ? Math.round(currentTime) : 'n'}|${progressHost ? 1 : 0}|${colorSig}`;
     if (!force && sig === lastProgressSignature) {
       return;
     }
@@ -613,6 +788,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       pendingMarkStart,
       currentTime,
       enabled,
+      settings.categoryColors,
     );
   };
 
@@ -809,8 +985,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     const target = media;
     const gen = loadGeneration;
     if (!target || !isSiteEnabled()) {
-      engine.setSegments([], settings.categoryBehaviors);
+      restoreAudioIfMuted(engine.setSegments([], settings.categoryBehaviors));
       lockedCategories = [];
+      lockReasons = {};
+      userVotes = {};
       syncProgressBar(true);
       syncControls(true);
       syncNetDuration(true);
@@ -839,11 +1017,16 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         sourceNodeName = res.nodeName;
         sourceRttMs = res.rttMs;
         lockedCategories = res.lockedCategories ?? [];
-        engine.setSegments(res.segments, settings.categoryBehaviors);
+        lockReasons = res.lockReasons ?? {};
+        userVotes = res.userVotes ?? {};
+        restoreAudioIfMuted(engine.setSegments(res.segments, settings.categoryBehaviors));
       } else {
-        engine.setSegments([], settings.categoryBehaviors);
+        restoreAudioIfMuted(engine.setSegments([], settings.categoryBehaviors));
         lockedCategories = [];
+        lockReasons = {};
+        userVotes = {};
       }
+      syncEngineOptions();
       syncProgressBar(true);
       syncControls(true);
       syncNetDuration(true);
@@ -874,12 +1057,15 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         hoverTooltip = null;
         drawerOpen = false;
         detectedFps = null;
+        channelInfo = null;
+        lockReasons = {};
+        userVotes = {};
         fpsDetector.reset();
         resetActivePreview();
         verifiedPreviewKeys.clear();
         clearPrecisionTimer();
         clearToast();
-        engine.setSegments([], settings.categoryBehaviors);
+        restoreAudioIfMuted(engine.setSegments([], settings.categoryBehaviors));
         syncProgressBar(true);
         syncControls(true);
         syncNetDuration(true);
@@ -902,12 +1088,16 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     prefillEnd = null;
     activeChapter = null;
     detectedFps = null;
+    channelInfo = null;
+    lockReasons = {};
+    userVotes = {};
     fpsDetector.reset();
     resetActivePreview();
     verifiedPreviewKeys.clear();
     clearPrecisionTimer();
     clearToast();
-    engine.setSegments([], settings.categoryBehaviors);
+    restoreAudioIfMuted(engine.setSegments([], settings.categoryBehaviors));
+    refreshChannelInfoFromDom();
     syncProgressBar(true);
     syncControls(true);
     syncNetDuration(true);
@@ -919,7 +1109,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       media = resolved;
     }
 
-    await loadSegmentsForCurrentMedia(false);
+    await Promise.all([loadSegmentsForCurrentMedia(false), restoreDraftsForCurrentMedia(gen)]);
   };
 
   /**
@@ -945,18 +1135,23 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
 
     if (result.autoSkipped) {
-      const saved = Math.max(0, result.autoSkipped.segment[1] - result.autoSkipped.segment[0]);
+      const saved =
+        result.autoSkipped.actionType === 'poi'
+          ? Math.max(0, result.autoSkipped.segment[0])
+          : Math.max(0, result.autoSkipped.segment[1] - result.autoSkipped.segment[0]);
       void browser.runtime.sendMessage({
         type: 'RECORD_LOCAL_SKIP',
         savedSeconds: saved,
         uuid: result.autoSkipped.UUID,
       });
-      setTransientToast(
-        { kind: 'auto_skipped', segment: result.autoSkipped },
-        settings.noticeDurationMs,
-      );
+      if (settings.showSkipNotice) {
+        setTransientToast(
+          { kind: 'auto_skipped', segment: result.autoSkipped },
+          settings.noticeDurationMs,
+        );
+      }
       armPrecisionTimer(true);
-      return true;
+      return settings.showSkipNotice;
     }
 
     if (result.desiredMuted !== undefined) {
@@ -1016,11 +1211,12 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       return;
     }
     bindVideoElement();
+    const channelUpdated = refreshChannelInfoFromDom();
     syncProgressBar(false);
     syncControls(false);
     syncNetDuration(false);
 
-    let needsOverlayRender = false;
+    let needsOverlayRender = channelUpdated;
 
     // Smooth hover-pausing countdown bar for transient toasts.
     if (toast && toastTotalMs > 0) {
@@ -1108,7 +1304,66 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         event.preventDefault();
         seekVideo(poi.segment[0]);
       }
+      return;
     }
+    if (videoEl && matchesKeybind(event, kb.stepFrameBack)) {
+      event.preventDefault();
+      const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+      const step = stepByFrames(videoEl.currentTime, -1, detectedFps ?? DEFAULT_VIDEO_FPS, duration);
+      stepSeekVideo(step.seekTimeSec, true);
+      return;
+    }
+    if (videoEl && matchesKeybind(event, kb.stepFrameForward)) {
+      event.preventDefault();
+      const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+      const step = stepByFrames(videoEl.currentTime, 1, detectedFps ?? DEFAULT_VIDEO_FPS, duration);
+      stepSeekVideo(step.seekTimeSec, true);
+    }
+  };
+
+  const onRuntimeMessage = (message: unknown): Promise<unknown> | undefined => {
+    const req = message as TabContentRequest | undefined;
+    if (!req || typeof req !== 'object' || !('type' in req)) {
+      return undefined;
+    }
+    if (!media) {
+      return undefined;
+    }
+    if (req.type === 'GET_TAB_STATE') {
+      refreshChannelInfoFromDom();
+      const duration = videoEl && Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+      const net = engine.computeNetDuration(duration);
+      const reply: TabVideoStateResponse = {
+        active: true,
+        service: adapter.service,
+        videoId: media.videoId,
+        cid: media.cid,
+        segmentCount: engine.getVisibleSegments().length,
+        autoSkippedSeconds: net.autoSkippedSeconds,
+        netDurationSeconds: net.netDuration,
+        channelId: channelInfo?.id,
+        channelName: channelInfo?.name,
+        channelWhitelisted: isChannelWhitelisted(),
+        sourceNodeName,
+        sourceRttMs,
+        isMarking: pendingMarkStart !== null,
+      };
+      return Promise.resolve(reply);
+    }
+    if (req.type === 'TAB_ACTION') {
+      if (req.action === 'open_panel') {
+        drawerOpen = true;
+        renderOverlay();
+      } else if (req.action === 'toggle_mark') {
+        handleToggleMark();
+      } else if (req.action === 'refresh_segments') {
+        void loadSegmentsForCurrentMedia(true);
+      } else if (req.action === 'toggle_whitelist') {
+        return handleToggleChannelWhitelist().then(() => ({ ok: true }));
+      }
+      return Promise.resolve({ ok: true });
+    }
+    return undefined;
   };
 
   const onStorageChanged = (
@@ -1121,6 +1376,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     const raw = changes[STORAGE_KEYS.SETTINGS]?.newValue as Partial<ExtensionSettings> | undefined;
     settings = mergeSettingsWithDefaults(raw);
     engine.updateBehaviors(settings.categoryBehaviors);
+    syncEngineOptions();
     syncProgressBar(true);
     syncControls(true);
     syncNetDuration(true);
@@ -1135,6 +1391,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       })) as ExtensionSettings | undefined;
       settings = mergeSettingsWithDefaults(stored);
       engine.updateBehaviors(settings.categoryBehaviors);
+      syncEngineOptions();
     } catch {
       settings = createDefaultSettings();
     }
@@ -1147,17 +1404,20 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   const tickTimer = window.setInterval(tick, 100);
   window.addEventListener('keydown', onKeyDown, true);
   browser.storage.onChanged.addListener(onStorageChanged);
+  browser.runtime.onMessage.addListener(onRuntimeMessage);
 
   return () => {
     disposed = true;
     stopNavigation();
     window.clearInterval(tickTimer);
     resetActivePreview();
+    restoreAudioIfMuted(engine.resetPlaybackState());
     verifiedPreviewKeys.clear();
     clearPrecisionTimer();
     clearToast();
     window.removeEventListener('keydown', onKeyDown, true);
     browser.storage.onChanged.removeListener(onStorageChanged);
+    browser.runtime.onMessage.removeListener(onRuntimeMessage);
     if (videoEl) {
       stopVideoFrameLoop(videoEl);
       videoEl.removeEventListener('seeked', onVideoSeeked);

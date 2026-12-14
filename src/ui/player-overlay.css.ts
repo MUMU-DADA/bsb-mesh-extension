@@ -81,6 +81,18 @@ export const PLAYER_OVERLAY_CSS = `
   background: rgba(255, 255, 255, 0.24);
 }
 
+.icon-btn.voted-up {
+  background: rgba(16, 185, 129, 0.28);
+  color: #6ee7b7;
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.55);
+}
+
+.icon-btn.voted-down {
+  background: rgba(239, 68, 68, 0.28);
+  color: #fca5a5;
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.55);
+}
+
 /* Progress bar hover tooltip floating cleanly above seekbar */
 .hover-tooltip {
   position: absolute;
@@ -341,6 +353,48 @@ export const PLAYER_OVERLAY_CSS = `
   justify-content: space-between;
   padding: 10px 12px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.channel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(30, 41, 59, 0.55);
+  font-size: 11px;
+}
+
+.channel-name {
+  color: #e2e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.whitelist-chip {
+  flex-shrink: 0;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.whitelist-chip:hover {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fde68a;
+}
+
+.whitelist-chip.active {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
 }
 
 .drawer-brand {
@@ -644,6 +698,16 @@ export const PLAYER_OVERLAY_CSS = `
   background: rgba(148, 163, 184, 0.12);
   color: rgba(203, 213, 225, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.overlap-warning {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .hidden-bar {

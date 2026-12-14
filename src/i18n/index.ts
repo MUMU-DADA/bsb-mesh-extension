@@ -77,6 +77,15 @@ export interface MessageCatalog {
   submitting: string;
   submitSuccess: (count: number) => string;
   voteRecorded: string;
+  voteUndone: string;
+  upvoteActiveTip: string;
+  downvoteActiveTip: string;
+  whitelistChannelBtn: string;
+  whitelistedChannelBtn: string;
+  whitelistedBadge: string;
+  overlapWarningTitle: string;
+  overlapCommunitySource: string;
+  overlapDraftSource: string;
   actionTypeLabel: string;
   categoryLabel: string;
   startLabel: string;
@@ -84,7 +93,14 @@ export interface MessageCatalog {
   descriptionLabel: string;
   descriptionPlaceholder: string;
   lockedCategoryHint: string;
+  lockedCategoryWithReason: (reason: string) => string;
   sourceNodePrefix: string;
+  // Popup active video context
+  currentVideoTitle: string;
+  currentVideoSegments: (count: number) => string;
+  openPlayerPanelBtn: string;
+  quickMarkBtn: string;
+  quickRefreshBtn: string;
   // Options tabs & fields
   optionsTitle: string;
   tabGeneral: string;
@@ -95,10 +111,27 @@ export interface MessageCatalog {
   showProgressBarLabel: string;
   showFullLabelsLabel: string;
   showPlayerButtonsLabel: string;
+  showSkipNoticeLabel: string;
   trackSkipViewsLabel: string;
   noticeDurationLabel: string;
+  minSkipDurationLabel: string;
   siteTogglesTitle: string;
+  whitelistTitle: string;
+  whitelistHint: string;
+  whitelistEmpty: string;
   keybindsTitle: string;
+  keybindRecording: string;
+  keybindUnset: string;
+  keybindClearBtn: string;
+  keybindLabels: {
+    skipOrPoi: string;
+    undoSkip: string;
+    toggleMark: string;
+    togglePanel: string;
+    stepFrameBack: string;
+    stepFrameForward: string;
+  };
+  resetColorBtn: string;
   addCustomNodePlaceholder: string;
   addNodeBtn: string;
   removeBtn: string;
@@ -213,6 +246,15 @@ const ZH_CN: MessageCatalog = {
   submitting: '本地后量子签名 + PoW 广播中…',
   submitSuccess: (count) => `已原生双签并广播 ${count} 条片段至主网`,
   voteRecorded: '原生签名投票已广播',
+  voteUndone: '已广播撤销投票',
+  upvoteActiveTip: '已点赞（再次点击可撤销）',
+  downvoteActiveTip: '已点踩（再次点击可撤销）',
+  whitelistChannelBtn: '加入白名单',
+  whitelistedChannelBtn: '已加白名单',
+  whitelistedBadge: '白名单免跳过',
+  overlapWarningTitle: '检测到与已有区间高度重叠',
+  overlapCommunitySource: '社区已有',
+  overlapDraftSource: '待提交草稿',
   actionTypeLabel: '动作类型',
   categoryLabel: '分类',
   startLabel: '起点',
@@ -220,7 +262,13 @@ const ZH_CN: MessageCatalog = {
   descriptionLabel: '备注 / 章节名',
   descriptionPlaceholder: '章节标题或补充说明（可选）',
   lockedCategoryHint: '该分类已被管理员锁定',
+  lockedCategoryWithReason: (reason) => `该分类已被管理员锁定：${reason}`,
   sourceNodePrefix: '数据节点',
+  currentVideoTitle: '当前播放视频',
+  currentVideoSegments: (n) => `${n} 条片段`,
+  openPlayerPanelBtn: '片段面板',
+  quickMarkBtn: '开始/结束打点',
+  quickRefreshBtn: '刷新片段',
   optionsTitle: 'bsb-mesh 扩展设置',
   tabGeneral: '常规与快捷键',
   tabCategories: '分类策略',
@@ -230,10 +278,27 @@ const ZH_CN: MessageCatalog = {
   showProgressBarLabel: '在播放器进度条上显示彩色片段',
   showFullLabelsLabel: '在播放器角落显示全视频 / AIGC 标签',
   showPlayerButtonsLabel: '在播放器控制栏注入快捷按钮',
+  showSkipNoticeLabel: '自动跳过后弹出提示浮窗（关闭即静默跳过）',
   trackSkipViewsLabel: '跳过片段后匿名上报计数（帮助全网统计节省时长）',
   noticeDurationLabel: '跳过提示浮窗停留时间（秒）',
+  minSkipDurationLabel: '自动跳过最小片段时长（秒，0 表示不限）',
   siteTogglesTitle: '站点开关（支持未来扩展新站点）',
-  keybindsTitle: '快捷键（视频播放页生效，输入框内自动忽略）',
+  whitelistTitle: 'UP主 / 频道白名单',
+  whitelistHint: '白名单中的创作者视频不会自动跳过或自动静音（片段仍显示在进度条上）。可在播放器面板或弹窗一键添加。',
+  whitelistEmpty: '暂无白名单创作者',
+  keybindsTitle: '快捷键（点击按钮后直接按下目标按键录制，Esc 取消）',
+  keybindRecording: '请按下按键…',
+  keybindUnset: '未设置',
+  keybindClearBtn: '清除',
+  keybindLabels: {
+    skipOrPoi: '手动跳过 / 空降高能点',
+    undoSkip: '撤销刚跳过的片段',
+    toggleMark: '开始 / 结束打点',
+    togglePanel: '展开 / 收起片段面板',
+    stepFrameBack: '视频单帧后退（可选）',
+    stepFrameForward: '视频单帧前进（可选）',
+  },
+  resetColorBtn: '默认色',
   addCustomNodePlaceholder: 'https://your-node.example.com 或 http://127.0.0.1:8080',
   addNodeBtn: '添加节点',
   removeBtn: '移除',
@@ -391,6 +456,15 @@ const EN: MessageCatalog = {
   submitting: 'Local PQ signing + PoW broadcast…',
   submitSuccess: (count) => `Signed & broadcast ${count} native segment(s)`,
   voteRecorded: 'Native signed vote broadcast',
+  voteUndone: 'Vote undo broadcast',
+  upvoteActiveTip: 'Upvoted (click again to undo)',
+  downvoteActiveTip: 'Downvoted (click again to undo)',
+  whitelistChannelBtn: 'Whitelist',
+  whitelistedChannelBtn: 'Whitelisted',
+  whitelistedBadge: 'Whitelisted',
+  overlapWarningTitle: 'Overlaps existing segment',
+  overlapCommunitySource: 'Community',
+  overlapDraftSource: 'Queued draft',
   actionTypeLabel: 'Action',
   categoryLabel: 'Category',
   startLabel: 'Start',
@@ -398,7 +472,13 @@ const EN: MessageCatalog = {
   descriptionLabel: 'Note / Chapter Title',
   descriptionPlaceholder: 'Optional chapter title or description',
   lockedCategoryHint: 'This category is locked by moderators',
+  lockedCategoryWithReason: (reason) => `Locked by moderators: ${reason}`,
   sourceNodePrefix: 'Node',
+  currentVideoTitle: 'Current Video',
+  currentVideoSegments: (n) => `${n} segment(s)`,
+  openPlayerPanelBtn: 'Panel',
+  quickMarkBtn: 'Mark',
+  quickRefreshBtn: 'Refresh',
   optionsTitle: 'bsb-mesh Extension Settings',
   tabGeneral: 'General & Keys',
   tabCategories: 'Categories',
@@ -408,10 +488,27 @@ const EN: MessageCatalog = {
   showProgressBarLabel: 'Show colored segments on player progress bar',
   showFullLabelsLabel: 'Show full-video / AIGC badges on player',
   showPlayerButtonsLabel: 'Inject quick controls into video player bar',
+  showSkipNoticeLabel: 'Show toast notification after auto-skip (off = silent skip)',
   trackSkipViewsLabel: 'Anonymously report skip counts to network stats',
   noticeDurationLabel: 'Skip toast duration (seconds)',
+  minSkipDurationLabel: 'Minimum segment duration to auto-skip (seconds, 0 = all)',
   siteTogglesTitle: 'Site Adapters (extensible for future sites)',
-  keybindsTitle: 'Keyboard Shortcuts (ignored inside text inputs)',
+  whitelistTitle: 'Creator / Channel Whitelist',
+  whitelistHint: 'Whitelisted creators will not be auto-skipped or auto-muted (segments remain visible on the progress bar).',
+  whitelistEmpty: 'No whitelisted creators yet',
+  keybindsTitle: 'Keyboard Shortcuts (click a button and press any key to record, Esc cancels)',
+  keybindRecording: 'Press a key…',
+  keybindUnset: 'Unset',
+  keybindClearBtn: 'Clear',
+  keybindLabels: {
+    skipOrPoi: 'Manual Skip / Highlight (POI)',
+    undoSkip: 'Undo Skip',
+    toggleMark: 'Start / End Mark',
+    togglePanel: 'Toggle Segment Panel',
+    stepFrameBack: 'Step Back 1 Frame (Optional)',
+    stepFrameForward: 'Step Forward 1 Frame (Optional)',
+  },
+  resetColorBtn: 'Reset',
   addCustomNodePlaceholder: 'https://your-node.example.com or http://127.0.0.1:8080',
   addNodeBtn: 'Add Node',
   removeBtn: 'Remove',

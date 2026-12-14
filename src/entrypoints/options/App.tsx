@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
-import { CATEGORY_METAS } from '../../core/categories';
+import {
+  CATEGORY_METAS,
+  getAllowedBehaviorsForCategory,
+  getCategoryColor,
+} from '../../core/categories';
+import { eventToKeybindString, type KeybindConfig } from '../../core/keybinds';
 import { MAINNET_PROFILE } from '../../core/networks';
 import type { CategoryBehavior, ConsensusCheckResult } from '../../core/types';
 import { getMessages } from '../../i18n';
@@ -16,12 +21,13 @@ import {
 
 type OptionsTab = 'general' | 'categories' | 'mesh' | 'identity';
 
-const BEHAVIOR_OPTIONS: readonly CategoryBehavior[] = [
-  'auto_skip',
-  'manual_skip',
-  'mute',
-  'show_only',
-  'ignore',
+const KEYBIND_ORDER: readonly (keyof KeybindConfig)[] = [
+  'skipOrPoi',
+  'undoSkip',
+  'toggleMark',
+  'togglePanel',
+  'stepFrameBack',
+  'stepFrameForward',
 ];
 
 export function OptionsApp() {
@@ -35,6 +41,7 @@ export function OptionsApp() {
   const [seedDraft, setSeedDraft] = useState('');
   const [displayNameDraft, setDisplayNameDraft] = useState('');
   const [updatingName, setUpdatingName] = useState(false);
+  const [recordingKey, setRecordingKey] = useState<keyof KeybindConfig | null>(null);
   const [copiedField, setCopiedField] = useState<'keyId' | 'seed' | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -72,6 +79,30 @@ export function OptionsApp() {
       void loadNativeIdentity();
     }
   }, [tab]);
+
+  useEffect(() => {
+    if (!recordingKey) return;
+    const onCaptureKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingKey(null);
+        return;
+      }
+      const combo = eventToKeybindString(e);
+      if (!combo) return;
+      const target = recordingKey;
+      setRecordingKey(null);
+      void savePatch({
+        keybinds: {
+          ...settings.keybinds,
+          [target]: combo,
+        },
+      });
+    };
+    window.addEventListener('keydown', onCaptureKey, true);
+    return () => window.removeEventListener('keydown', onCaptureKey, true);
+  }, [recordingKey, settings.keybinds]);
 
   const savePatch = async (patch: Partial<ExtensionSettings>, silent = false) => {
     const next = (await browser.runtime.sendMessage({
@@ -324,6 +355,19 @@ export function OptionsApp() {
           <label class="check-row">
             <input
               type="checkbox"
+              checked={settings.showSkipNotice}
+              onChange={(e) =>
+                void savePatch({
+                  showSkipNotice: (e.target as HTMLInputElement).checked,
+                })
+              }
+            />
+            <span>{t.showSkipNoticeLabel}</span>
+          </label>
+
+          <label class="check-row">
+            <input
+              type="checkbox"
               checked={settings.trackSkipViews}
               onChange={(e) =>
                 void savePatch({
@@ -344,6 +388,25 @@ export function OptionsApp() {
               onChange={(e) =>
                 void savePatch({
                   noticeDurationMs: Math.max(1, Number((e.target as HTMLInputElement).value)) * 1000,
+                })
+              }
+            />
+          </div>
+
+          <div class="field-row">
+            <label>{t.minSkipDurationLabel}</label>
+            <input
+              type="number"
+              min={0}
+              max={60}
+              step={0.5}
+              value={settings.minSkipDurationSec}
+              onChange={(e) =>
+                void savePatch({
+                  minSkipDurationSec: Math.max(
+                    0,
+                    Math.min(60, Number((e.target as HTMLInputElement).value) || 0),
+                  ),
                 })
               }
             />
@@ -374,31 +437,77 @@ export function OptionsApp() {
           <hr />
           <h3>{t.keybindsTitle}</h3>
           <div class="keybind-grid">
-            {(
-              [
-                ['skipOrPoi', 'Skip / Highlight (POI)'],
-                ['undoSkip', 'Undo Skip'],
-                ['toggleMark', 'Start / End Mark'],
-                ['togglePanel', 'Toggle Segment Panel'],
-              ] as const
-            ).map(([key, label]) => (
-              <div class="field-row" key={key}>
-                <label>{label}</label>
-                <input
-                  type="text"
-                  value={settings.keybinds[key]}
-                  onChange={(e) =>
-                    void savePatch({
-                      keybinds: {
-                        ...settings.keybinds,
-                        [key]: (e.target as HTMLInputElement).value.trim(),
-                      },
-                    })
-                  }
-                />
-              </div>
-            ))}
+            {KEYBIND_ORDER.map((key) => {
+              const isRec = recordingKey === key;
+              const currentVal = settings.keybinds[key];
+              return (
+                <div class="field-row" key={key}>
+                  <label>{t.keybindLabels[key]}</label>
+                  <div class="keybind-control">
+                    <button
+                      type="button"
+                      class={`key-record-btn ${isRec ? 'recording' : 'secondary'}`}
+                      onClick={() => setRecordingKey(isRec ? null : key)}
+                    >
+                      {isRec ? t.keybindRecording : currentVal || t.keybindUnset}
+                    </button>
+                    {currentVal && (
+                      <button
+                        type="button"
+                        class="secondary btn-xs"
+                        onClick={() =>
+                          void savePatch({
+                            keybinds: {
+                              ...settings.keybinds,
+                              [key]: '',
+                            },
+                          })
+                        }
+                      >
+                        {t.keybindClearBtn}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
+
+          <hr />
+          <h3>
+            {t.whitelistTitle} ({settings.whitelistedChannels.length})
+          </h3>
+          <p class="muted">{t.whitelistHint}</p>
+          {settings.whitelistedChannels.length === 0 ? (
+            <p class="muted">{t.whitelistEmpty}</p>
+          ) : (
+            <div class="node-table">
+              {settings.whitelistedChannels.map((ch) => (
+                <div class="node-row" key={`${ch.service}:${ch.id}`}>
+                  <div>
+                    <div class="cat-title">
+                      <strong>{ch.name}</strong>
+                      <span class="site-badge">{ch.service}</span>
+                    </div>
+                    <div class="mono">{ch.id}</div>
+                  </div>
+                  <button
+                    type="button"
+                    class="danger"
+                    onClick={() =>
+                      void savePatch({
+                        whitelistedChannels: settings.whitelistedChannels.filter(
+                          (item) => !(item.service === ch.service && item.id === ch.id),
+                        ),
+                      })
+                    }
+                  >
+                    {t.removeBtn}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -407,11 +516,32 @@ export function OptionsApp() {
           <div class="category-list">
             {CATEGORY_METAS.map((meta) => {
               const info = t.categories[meta.id];
-              const current = settings.categoryBehaviors[meta.id] ?? meta.defaultBehavior;
+              const allowed = getAllowedBehaviorsForCategory(meta.id);
+              const rawCurrent = settings.categoryBehaviors[meta.id] ?? meta.defaultBehavior;
+              const current = allowed.includes(rawCurrent) ? rawCurrent : allowed[0]!;
+              const activeColor = getCategoryColor(meta.id, settings.categoryColors);
+              const hasCustomColor = Boolean(settings.categoryColors[meta.id]);
               return (
                 <div class="cat-row" key={meta.id}>
                   <div class="cat-info">
-                    <span class="dot" style={{ background: meta.color }} />
+                    <input
+                      type="color"
+                      class="color-picker"
+                      title={info?.name ?? meta.id}
+                      value={activeColor}
+                      onInput={(e) => {
+                        const val = (e.target as HTMLInputElement).value;
+                        void savePatch(
+                          {
+                            categoryColors: {
+                              ...settings.categoryColors,
+                              [meta.id]: val,
+                            },
+                          },
+                          true,
+                        );
+                      }}
+                    />
                     <div>
                       <div class="cat-title">
                         <strong>{info?.name ?? meta.id}</strong>
@@ -422,23 +552,38 @@ export function OptionsApp() {
                       <p class="muted">{info?.desc ?? ''}</p>
                     </div>
                   </div>
-                  <select
-                    value={current}
-                    onChange={(e) =>
-                      void savePatch({
-                        categoryBehaviors: {
-                          ...settings.categoryBehaviors,
-                          [meta.id]: (e.target as HTMLSelectElement).value as CategoryBehavior,
-                        },
-                      })
-                    }
-                  >
-                    {BEHAVIOR_OPTIONS.map((b) => (
-                      <option key={b} value={b}>
-                        {t.behaviors[b]}
-                      </option>
-                    ))}
-                  </select>
+                  <div class="cat-controls">
+                    {hasCustomColor && (
+                      <button
+                        type="button"
+                        class="secondary btn-xs"
+                        onClick={() => {
+                          const next = { ...settings.categoryColors };
+                          delete next[meta.id];
+                          void savePatch({ categoryColors: next });
+                        }}
+                      >
+                        {t.resetColorBtn}
+                      </button>
+                    )}
+                    <select
+                      value={current}
+                      onChange={(e) =>
+                        void savePatch({
+                          categoryBehaviors: {
+                            ...settings.categoryBehaviors,
+                            [meta.id]: (e.target as HTMLSelectElement).value as CategoryBehavior,
+                          },
+                        })
+                      }
+                    >
+                      {allowed.map((b) => (
+                        <option key={b} value={b}>
+                          {t.behaviors[b]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               );
             })}

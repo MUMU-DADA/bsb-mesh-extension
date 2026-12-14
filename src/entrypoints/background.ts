@@ -19,6 +19,7 @@ import type { LocalStats, MeshNodeRecord, SegmentCategory } from '../core/types'
 import {
   fetchFedNetwork,
   fetchLockCategoriesByHash,
+  fetchLockReasons,
   fetchNodeCapabilities,
   fetchRemoteProfileState,
   fetchSkipSegmentsByHash,
@@ -111,6 +112,49 @@ async function allocateVoteRev(keyId: string, targetUuid: string): Promise<numbe
   map[mapKey] = nextRev;
   await browser.storage.local.set({ [STORAGE_KEYS.VOTE_REVS]: map });
   return nextRev;
+}
+
+const MAX_STORED_USER_VOTES = 500;
+
+async function loadUserVotesMap(): Promise<Record<string, 'up' | 'down'>> {
+  const stored = await browser.storage.local.get(STORAGE_KEYS.USER_VOTES);
+  const raw = stored[STORAGE_KEYS.USER_VOTES] as Record<string, 'up' | 'down'> | undefined;
+  return raw && typeof raw === 'object' ? { ...raw } : {};
+}
+
+async function persistUserVote(
+  uuid: string,
+  voteType: 'up' | 'down' | 'undo' | 'category',
+): Promise<'up' | 'down' | null | undefined> {
+  if (voteType === 'category') return undefined;
+  const map = await loadUserVotesMap();
+  if (voteType === 'undo') {
+    delete map[uuid];
+  } else {
+    map[uuid] = voteType;
+    const keys = Object.keys(map);
+    if (keys.length > MAX_STORED_USER_VOTES) {
+      for (const oldKey of keys.slice(0, keys.length - MAX_STORED_USER_VOTES)) {
+        delete map[oldKey];
+      }
+    }
+  }
+  await browser.storage.local.set({ [STORAGE_KEYS.USER_VOTES]: map });
+  return voteType === 'undo' ? null : voteType;
+}
+
+function pickUserVotesForSegments(
+  allVotes: Record<string, 'up' | 'down'>,
+  uuids: readonly string[],
+): Record<string, 'up' | 'down'> {
+  const picked: Record<string, 'up' | 'down'> = {};
+  for (const uuid of uuids) {
+    const v = allVotes[uuid];
+    if (v === 'up' || v === 'down') {
+      picked[uuid] = v;
+    }
+  }
+  return picked;
 }
 
 async function loadLocalStats(): Promise<LocalStats> {
@@ -279,7 +323,15 @@ async function handleFetchSegments(
   if (!msg.forceRefresh) {
     const cached = segmentCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      return { ...cached.response, fromCache: true };
+      const allVotes = await loadUserVotesMap();
+      return {
+        ...cached.response,
+        userVotes: pickUserVotesForSegments(
+          allVotes,
+          cached.response.segments.map((s) => s.UUID),
+        ),
+        fromCache: true,
+      };
     }
   }
 
@@ -341,6 +393,15 @@ async function handleFetchSegments(
           ),
         ]);
 
+        const [lockReasons, allVotes] = await Promise.all([
+          lockedCategories.length > 0
+            ? fetchLockReasons(candidate.url, msg.videoId, msg.service, lockedCategories).catch(
+                () => ({}),
+              )
+            : Promise.resolve({}),
+          loadUserVotesMap(),
+        ]);
+
         const result: FetchSegmentsResponse = {
           ok: true,
           nodeUrl: candidate.url,
@@ -348,6 +409,11 @@ async function handleFetchSegments(
           rttMs: Math.round(rttMs),
           segments,
           lockedCategories,
+          lockReasons,
+          userVotes: pickUserVotesForSegments(
+            allVotes,
+            segments.map((s) => s.UUID),
+          ),
         };
         setSegmentCacheEntry(cacheKey, result);
         return result;
@@ -504,8 +570,15 @@ async function handleVoteSegment(
     try {
       const { result } = await postFedEvents(candidate.url, [signed]);
       if (result.accepted > 0 || result.duplicates > 0) {
+        const activeVote = await persistUserVote(msg.uuid, msg.voteType);
         void ensureDefaultDisplayProfileOnFirstWrite(kp, candidate);
-        return { ok: true, nodeUrl: candidate.url, eventId: signed.event_id, rev };
+        return {
+          ok: true,
+          nodeUrl: candidate.url,
+          eventId: signed.event_id,
+          rev,
+          activeVote,
+        };
       }
       lastError = result.errors.join('; ') || 'Vote rejected by node';
     } catch (err) {

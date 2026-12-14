@@ -5,6 +5,7 @@ import type {
   DraftSegment,
   SegmentCategory,
   ServiceName,
+  SkipSegment,
 } from './types';
 
 export interface CategoryMeta {
@@ -43,12 +44,118 @@ export const CATEGORY_METAS: readonly CategoryMeta[] = [
 
 const META_BY_ID = new Map<string, CategoryMeta>(CATEGORY_METAS.map((m) => [m.id, m]));
 
-export function getCategoryColor(category: SegmentCategory): string {
+export function getCategoryColor(
+  category: SegmentCategory,
+  customColors?: Readonly<Partial<Record<SegmentCategory, string>>>,
+): string {
+  const custom = customColors?.[category];
+  if (custom && /^#[0-9a-fA-F]{6}$/.test(custom)) {
+    return custom;
+  }
   return META_BY_ID.get(category)?.color ?? '#38bdf8';
 }
 
 export function getCategoryMeta(category: SegmentCategory): CategoryMeta | undefined {
   return META_BY_ID.get(category);
+}
+
+/**
+ * Returns only the behavior choices that actually apply to a given category
+ * (e.g. full-video labels & chapters cannot be auto-skipped or muted; highlights cannot be muted).
+ */
+export function getAllowedBehaviorsForCategory(
+  category: SegmentCategory,
+): readonly CategoryBehavior[] {
+  const meta = META_BY_ID.get(category);
+  if (!meta) {
+    return ['auto_skip', 'manual_skip', 'mute', 'show_only', 'ignore'];
+  }
+  if (meta.group === 'full_label' || meta.group === 'chapter') {
+    return ['show_only', 'ignore'];
+  }
+  if (meta.group === 'highlight') {
+    return ['auto_skip', 'manual_skip', 'show_only', 'ignore'];
+  }
+  if (category === 'jumpscare') {
+    return ['mute', 'show_only', 'ignore'];
+  }
+  if (category === 'padding' || category === 'music_offtopic') {
+    return ['auto_skip', 'manual_skip', 'show_only', 'ignore'];
+  }
+  return ['auto_skip', 'manual_skip', 'mute', 'show_only', 'ignore'];
+}
+
+export interface SegmentOverlapMatch {
+  source: 'community' | 'draft';
+  category: SegmentCategory;
+  actionType: ActionType;
+  start: number;
+  end: number;
+  overlapRatio: number;
+}
+
+/**
+ * Detects substantial overlap between a candidate submission and existing community segments
+ * or locally queued drafts so contributors notice potential duplicates before submitting.
+ */
+export function findOverlappingSegments(
+  candidate: { start: number; end: number; category: SegmentCategory; actionType: ActionType },
+  existingSegments: readonly SkipSegment[],
+  existingDrafts: readonly DraftSegment[] = [],
+): SegmentOverlapMatch[] {
+  const matches: SegmentOverlapMatch[] = [];
+  const checkItem = (
+    source: 'community' | 'draft',
+    item: { start: number; end: number; category: SegmentCategory; actionType: ActionType },
+  ) => {
+    if (candidate.actionType === 'full') {
+      if (item.actionType === 'full' && item.category === candidate.category) {
+        matches.push({ source, ...item, overlapRatio: 1 });
+      }
+      return;
+    }
+    if (candidate.actionType === 'poi') {
+      if (item.actionType === 'poi' && Math.abs(item.start - candidate.start) <= 2.0) {
+        matches.push({ source, ...item, overlapRatio: 1 });
+      }
+      return;
+    }
+    if (item.actionType === 'full' || item.actionType === 'poi' || item.actionType === 'chapter') {
+      return;
+    }
+    if (candidate.actionType === 'chapter') {
+      return;
+    }
+    const overlap = Math.min(candidate.end, item.end) - Math.max(candidate.start, item.start);
+    if (overlap <= 0) return;
+    const minLen = Math.max(
+      0.2,
+      Math.min(candidate.end - candidate.start, item.end - item.start),
+    );
+    const ratio = overlap / minLen;
+    if (ratio >= 0.4 || overlap >= 1.5) {
+      matches.push({ source, ...item, overlapRatio: Math.min(1, ratio) });
+    }
+  };
+
+  for (const seg of existingSegments) {
+    checkItem('community', {
+      start: seg.segment[0],
+      end: seg.segment[1],
+      category: seg.category,
+      actionType: seg.actionType,
+    });
+  }
+  for (const draft of existingDrafts) {
+    checkItem('draft', {
+      start: draft.start,
+      end: draft.end,
+      category: draft.category,
+      actionType: draft.actionType,
+    });
+  }
+
+  return matches.sort((a, b) => b.overlapRatio - a.overlapRatio);
 }
 
 /**

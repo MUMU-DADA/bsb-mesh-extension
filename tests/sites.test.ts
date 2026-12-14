@@ -16,6 +16,18 @@ describe('site adapters & registry', () => {
 
     const epUrl = new URL('https://www.bilibili.com/bangumi/play/ep123456');
     expect(adapter?.extractMediaContext(epUrl)?.videoId).toBe('ep123456');
+
+    const watchlaterUrl = new URL(
+      'https://www.bilibili.com/list/watchlater?bvid=BV16he4z2EP7&oid=12345',
+    );
+    expect(adapter?.extractMediaContext(watchlaterUrl)?.videoId).toBe('BV16he4z2EP7');
+
+    const embedUrl = new URL(
+      'https://player.bilibili.com/player.html?bvid=BV16he4z2EP7&cid=31869960582&p=1',
+    );
+    const embedCtx = registry.matchUrl(embedUrl)?.extractMediaContext(embedUrl);
+    expect(embedCtx?.videoId).toBe('BV16he4z2EP7');
+    expect(embedCtx?.cid).toBe('31869960582');
   });
 
   it('parses Bilibili multi-part cid from SSR __INITIAL_STATE__ text safely', () => {

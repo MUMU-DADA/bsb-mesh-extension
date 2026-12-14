@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import {
+  findOverlappingSegments,
   formatTime,
   getAllowedCategoriesForAction,
   getCategoryColor,
@@ -26,6 +27,7 @@ import type {
   SkipSegment,
 } from '../core/types';
 import { getCategoryLabel, getMessages } from '../i18n';
+import type { ChannelInfo } from '../sites/adapter';
 import type { LocaleCode } from '../storage/schema';
 
 export interface ActiveToastState {
@@ -58,6 +60,11 @@ export interface PlayerOverlayProps {
   primaryPoi: SkipSegment | null;
   activeChapter: SkipSegment | null;
   lockedCategories: readonly SegmentCategory[];
+  lockReasons: Readonly<Partial<Record<SegmentCategory, string>>>;
+  userVotes: Readonly<Record<string, 'up' | 'down'>>;
+  categoryColors: Readonly<Partial<Record<SegmentCategory, string>>>;
+  channelInfo: ChannelInfo | null;
+  isChannelWhitelisted: boolean;
   sourceNodeName?: string;
   sourceRttMs?: number;
   toast: ActiveToastState | null;
@@ -86,6 +93,7 @@ export interface PlayerOverlayProps {
     category?: SegmentCategory,
   ) => Promise<{ ok: boolean; error?: string }>;
   onRestoreHidden: () => void;
+  onToggleChannelWhitelist: () => void;
   onFinishMark: () => void;
   onCancelMark: () => void;
   onRefreshSegments: () => void;
@@ -318,10 +326,19 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
     voteType: 'up' | 'down' | 'category',
     nextCategory?: SegmentCategory,
   ) => {
-    const res = await props.onVote(uuid, voteType, nextCategory);
+    const existing = props.userVotes[uuid];
+    const effectiveType: 'up' | 'down' | 'undo' | 'category' =
+      (voteType === 'up' && existing === 'up') || (voteType === 'down' && existing === 'down')
+        ? 'undo'
+        : voteType;
+    const res = await props.onVote(uuid, effectiveType, nextCategory);
     setFeedback({
       ok: res.ok,
-      text: res.ok ? t.voteRecorded : (res.error ?? 'Vote failed'),
+      text: res.ok
+        ? effectiveType === 'undo'
+          ? t.voteUndone
+          : t.voteRecorded
+        : (res.error ?? 'Vote failed'),
     });
     if (res.ok && voteType === 'category') {
       setToastRecatOpen(false);
@@ -345,7 +362,21 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
   };
 
   const isLocked = props.lockedCategories.includes(category);
+  const lockReason = props.lockReasons[category];
   const supportsAigc = props.siteCategories.includes('aigc_overall');
+  const colorOf = (cat: SegmentCategory) => getCategoryColor(cat, props.categoryColors);
+
+  const overlapMatches = useMemo(() => {
+    if (parsedFormStart === null || parsedFormEnd === null) return [];
+    if (actionType !== 'full' && actionType !== 'poi' && parsedFormEnd - parsedFormStart < 0.2) {
+      return [];
+    }
+    return findOverlappingSegments(
+      { start: parsedFormStart, end: parsedFormEnd, category, actionType },
+      props.segments,
+      props.drafts,
+    );
+  }, [parsedFormStart, parsedFormEnd, category, actionType, props.segments, props.drafts]);
 
   return (
     <div class="overlay-root">
@@ -355,21 +386,21 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
           !dismissedFullLabels &&
           props.fullLabels.map((label) => (
             <div class="label-pill" key={label.UUID}>
-              <span class="dot" style={{ background: getCategoryColor(label.category) }} />
+              <span class="dot" style={{ background: colorOf(label.category) }} />
               <span>{getCategoryLabel(props.locale, label.category)}</span>
               <span class="pill-vote">
                 <button
                   type="button"
-                  class="icon-btn"
-                  title="Upvote"
+                  class={`icon-btn ${props.userVotes[label.UUID] === 'up' ? 'voted-up' : ''}`}
+                  title={props.userVotes[label.UUID] === 'up' ? t.upvoteActiveTip : 'Upvote'}
                   onClick={() => void handleVoteClick(label.UUID, 'up')}
                 >
                   ▲ {label.votes}
                 </button>
                 <button
                   type="button"
-                  class="icon-btn"
-                  title="Downvote"
+                  class={`icon-btn ${props.userVotes[label.UUID] === 'down' ? 'voted-down' : ''}`}
+                  title={props.userVotes[label.UUID] === 'down' ? t.downvoteActiveTip : 'Downvote'}
                   onClick={() => void handleVoteClick(label.UUID, 'down')}
                 >
                   ▼
@@ -388,7 +419,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
 
         {props.activeChapter && props.activeChapter.description && (
           <div class="label-pill">
-            <span class="dot" style={{ background: getCategoryColor('chapter') }} />
+            <span class="dot" style={{ background: colorOf('chapter') }} />
             <span>{props.activeChapter.description}</span>
           </div>
         )}
@@ -404,7 +435,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
             const lenSec = Math.max(0, seg.segment[1] - seg.segment[0]);
             return (
               <div class="hover-row" key={seg.UUID}>
-                <span class="dot" style={{ background: getCategoryColor(seg.category) }} />
+                <span class="dot" style={{ background: colorOf(seg.category) }} />
                 <strong>
                   {seg.actionType === 'chapter' && seg.description
                     ? seg.description
@@ -462,7 +493,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                 class="toast-accent"
                 style={{
                   background: props.toast.segment
-                    ? getCategoryColor(props.toast.segment.category)
+                    ? colorOf(props.toast.segment.category)
                     : '#38bdf8',
                 }}
               />
@@ -509,16 +540,24 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                     </button>
                     <button
                       type="button"
-                      class="icon-btn"
-                      title="Upvote"
+                      class={`icon-btn ${props.userVotes[props.toast.segment.UUID] === 'up' ? 'voted-up' : ''}`}
+                      title={
+                        props.userVotes[props.toast.segment.UUID] === 'up'
+                          ? t.upvoteActiveTip
+                          : 'Upvote'
+                      }
                       onClick={() => void handleVoteClick(props.toast!.segment!.UUID, 'up')}
                     >
                       👍
                     </button>
                     <button
                       type="button"
-                      class="icon-btn"
-                      title="Downvote & revert"
+                      class={`icon-btn ${props.userVotes[props.toast.segment.UUID] === 'down' ? 'voted-down' : ''}`}
+                      title={
+                        props.userVotes[props.toast.segment.UUID] === 'down'
+                          ? t.downvoteActiveTip
+                          : 'Downvote & revert'
+                      }
                       onClick={() => void handleVoteClick(props.toast!.segment!.UUID, 'down')}
                     >
                       👎
@@ -598,7 +637,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                   style={{
                     width: `${Math.max(0, Math.min(100, props.toast.remainingPct))}%`,
                     background: props.toast.segment
-                      ? getCategoryColor(props.toast.segment.category)
+                      ? colorOf(props.toast.segment.category)
                       : '#38bdf8',
                   }}
                 />
@@ -615,13 +654,19 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
             <div class="drawer-brand">
               <div>
                 <strong>bsb-mesh · {props.service}</strong>
-                {props.netDuration.autoSkippedSeconds >= 1 && (
-                  <span class="net-pill">
-                    {t.netDurationSummary(
-                      formatTime(props.netDuration.netDuration),
-                      formatTime(props.netDuration.autoSkippedSeconds),
-                    )}
+                {props.isChannelWhitelisted ? (
+                  <span class="net-pill" style={{ background: 'rgba(245, 158, 11, 0.2)', color: '#fde68a' }}>
+                    {t.whitelistedBadge}
                   </span>
+                ) : (
+                  props.netDuration.autoSkippedSeconds >= 1 && (
+                    <span class="net-pill">
+                      {t.netDurationSummary(
+                        formatTime(props.netDuration.netDuration),
+                        formatTime(props.netDuration.autoSkippedSeconds),
+                      )}
+                    </span>
+                  )
                 )}
               </div>
               <span class="drawer-meta">
@@ -644,6 +689,23 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
               </button>
             </div>
           </header>
+
+          {props.channelInfo && (
+            <div class="channel-bar">
+              <span class="channel-name" title={props.channelInfo.name}>
+                👤 {props.channelInfo.name}
+              </span>
+              <button
+                type="button"
+                class={`whitelist-chip ${props.isChannelWhitelisted ? 'active' : ''}`}
+                onClick={props.onToggleChannelWhitelist}
+              >
+                {props.isChannelWhitelisted
+                  ? `★ ${t.whitelistedChannelBtn}`
+                  : `☆ ${t.whitelistChannelBtn}`}
+              </button>
+            </div>
+          )}
 
           <nav class="drawer-tabs">
             <button
@@ -679,7 +741,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                       <div class="seg-card" key={seg.UUID}>
                         <div class="seg-row">
                           <span class="seg-cat">
-                            <span class="dot" style={{ background: getCategoryColor(seg.category) }} />
+                            <span class="dot" style={{ background: colorOf(seg.category) }} />
                             <span>{getCategoryLabel(props.locale, seg.category)}</span>
                           </span>
                           <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
@@ -722,16 +784,22 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                           <div style={{ display: 'flex', gap: '4px' }}>
                             <button
                               type="button"
-                              class="icon-btn"
-                              title="Upvote"
+                              class={`icon-btn ${props.userVotes[seg.UUID] === 'up' ? 'voted-up' : ''}`}
+                              title={
+                                props.userVotes[seg.UUID] === 'up' ? t.upvoteActiveTip : 'Upvote'
+                              }
                               onClick={() => void handleVoteClick(seg.UUID, 'up')}
                             >
                               👍
                             </button>
                             <button
                               type="button"
-                              class="icon-btn"
-                              title="Downvote & hide"
+                              class={`icon-btn ${props.userVotes[seg.UUID] === 'down' ? 'voted-down' : ''}`}
+                              title={
+                                props.userVotes[seg.UUID] === 'down'
+                                  ? t.downvoteActiveTip
+                                  : 'Downvote & hide'
+                              }
                               onClick={() => void handleVoteClick(seg.UUID, 'down')}
                             >
                               👎
@@ -848,7 +916,11 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                       </option>
                     ))}
                   </select>
-                  {isLocked && <div class="status-banner err">{t.lockedCategoryHint}</div>}
+                  {isLocked && (
+                    <div class="status-banner err">
+                      {lockReason ? t.lockedCategoryWithReason(lockReason) : t.lockedCategoryHint}
+                    </div>
+                  )}
                 </div>
 
                 {actionType !== 'full' && (
@@ -1066,6 +1138,23 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                   />
                 </div>
 
+                {overlapMatches.length > 0 && (
+                  <div class="overlap-warning">
+                    <strong>⚠ {t.overlapWarningTitle}：</strong>
+                    {overlapMatches.slice(0, 2).map((m, idx) => (
+                      <div key={idx}>
+                        [{m.source === 'community' ? t.overlapCommunitySource : t.overlapDraftSource}]{' '}
+                        {getCategoryLabel(props.locale, m.category)} ·{' '}
+                        {m.actionType === 'full'
+                          ? 'FULL'
+                          : m.actionType === 'poi'
+                            ? formatTime(m.start, true)
+                            : `${formatTime(m.start, true)} → ${formatTime(m.end, true)}`}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {requiresPreview && (
                   <div
                     class={`preview-gate ${
@@ -1120,7 +1209,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                       <div class="seg-card" key={d.id}>
                         <div class="seg-row">
                           <span class="seg-cat">
-                            <span class="dot" style={{ background: getCategoryColor(d.category) }} />
+                            <span class="dot" style={{ background: colorOf(d.category) }} />
                             <span>{getCategoryLabel(props.locale, d.category)}</span>
                           </span>
                           <div style={{ display: 'flex', gap: '4px' }}>

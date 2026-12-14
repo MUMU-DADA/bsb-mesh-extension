@@ -1,5 +1,10 @@
 import type { MediaContext, SegmentCategory } from '../../core/types';
-import type { ControlBarMetrics, PlayableVideoElement, SiteAdapter } from '../adapter';
+import type {
+  ChannelInfo,
+  ControlBarMetrics,
+  PlayableVideoElement,
+  SiteAdapter,
+} from '../adapter';
 
 /** Mirrors BILIBILI_CATEGORIES in bsb-mesh/src/sites.rs. */
 export const BILIBILI_CATEGORIES: readonly SegmentCategory[] = [
@@ -149,7 +154,24 @@ export class BilibiliAdapter implements SiteAdapter {
       return null;
     }
     const match = url.pathname.match(BILIBILI_VIDEO_PATH_RE);
-    const rawId = match?.[1] ?? url.searchParams.get('bvid');
+    const aidParam = url.searchParams.get('aid');
+    let rawId =
+      match?.[1] ??
+      url.searchParams.get('bvid') ??
+      (aidParam && /^\d+$/.test(aidParam) ? `av${aidParam}` : null);
+
+    // Fallback for Bilibili watchlater / medialist pages before bvid appears in query string.
+    if (!rawId && doc && /^\/(?:list|medialist)\//.test(url.pathname)) {
+      const link = doc.querySelector<HTMLAnchorElement>(
+        '.video-info-title a[href*="/video/BV"], a.video-title[href*="/video/BV"], link[rel="canonical"][href*="/video/BV"]',
+      );
+      const href = link?.getAttribute('href') ?? '';
+      const domMatch = href.match(/\/video\/(BV[0-9A-Za-z]+|av\d+)/i);
+      if (domMatch?.[1]) {
+        rawId = domMatch[1];
+      }
+    }
+
     if (!rawId) {
       return null;
     }
@@ -158,7 +180,10 @@ export class BilibiliAdapter implements SiteAdapter {
       : rawId.toLowerCase();
     const rawPart = Number(url.searchParams.get('p') ?? '1');
     const partIndex = Number.isInteger(rawPart) && rawPart >= 1 ? rawPart : 1;
-    const cid = doc ? findCidInDocumentScripts(doc, videoId, partIndex) : undefined;
+    const queryCid = url.searchParams.get('cid');
+    const cid =
+      (queryCid && /^\d+$/.test(queryCid) ? queryCid : undefined) ??
+      (doc ? findCidInDocumentScripts(doc, videoId, partIndex) : undefined);
 
     return {
       service: this.service,
@@ -184,6 +209,27 @@ export class BilibiliAdapter implements SiteAdapter {
 
   isAdPlaying(doc: Document): boolean {
     return Boolean(doc.querySelector('.bpx-player-adv-wrap, .bpx-player-ad-skip'));
+  }
+
+  extractChannelInfo(doc: Document): ChannelInfo | null {
+    const selectors = [
+      '.up-info-container a.up-name[href*="space.bilibili.com"]',
+      '.up-detail-top a.up-name[href*="space.bilibili.com"]',
+      '.up-panel-container a[href*="space.bilibili.com"]',
+      '#v_upinfo a[href*="space.bilibili.com"]',
+      '.members-info a[href*="space.bilibili.com"]',
+      '.playlist-up-info a[href*="space.bilibili.com"]',
+    ];
+    for (const sel of selectors) {
+      const link = doc.querySelector<HTMLAnchorElement>(sel);
+      if (!link) continue;
+      const href = link.getAttribute('href') ?? link.href ?? '';
+      const midMatch = href.match(/space\.bilibili\.com\/(\d+)/);
+      if (!midMatch?.[1]) continue;
+      const name = (link.textContent ?? '').trim() || `UID:${midMatch[1]}`;
+      return { id: midMatch[1], name };
+    }
+    return null;
   }
 
   findVideoElement(doc: Document): PlayableVideoElement | null {

@@ -1,5 +1,5 @@
 import { formatTime, getCategoryColor } from '../core/categories';
-import type { DraftSegment, SkipSegment } from '../core/types';
+import type { DraftSegment, SegmentCategory, SkipSegment } from '../core/types';
 
 const OVERLAY_ID = 'bsb-mesh-progress-overlay';
 const NET_DURATION_ID = 'bsb-mesh-net-duration';
@@ -17,6 +17,7 @@ export function renderProgressBarOverlay(
   pendingMarkStart: number | null,
   currentTime: number,
   enabled: boolean,
+  customColors?: Readonly<Partial<Record<SegmentCategory, string>>>,
 ): void {
   if (!host) return;
   let container = host.querySelector<HTMLDivElement>(`#${OVERLAY_ID}`);
@@ -51,7 +52,7 @@ export function renderProgressBarOverlay(
     });
 
   for (const seg of ordered) {
-    const color = getCategoryColor(seg.category);
+    const color = getCategoryColor(seg.category, customColors);
     const [rawStart, rawEnd] = seg.segment;
     const startPct = Math.max(0, Math.min(100, (rawStart / duration) * 100));
 
@@ -82,7 +83,7 @@ export function renderProgressBarOverlay(
   // Render queued draft segments with bright white dashed outline for clear preview.
   for (const draft of drafts) {
     if (draft.actionType === 'full') continue;
-    const color = getCategoryColor(draft.category);
+    const color = getCategoryColor(draft.category, customColors);
     const startPct = Math.max(0, Math.min(100, (draft.start / duration) * 100));
     const endPct = Math.max(startPct, Math.min(100, (draft.end / duration) * 100));
     const widthPct = draft.actionType === 'poi' ? 0.65 : Math.max(0.55, endPct - startPct);

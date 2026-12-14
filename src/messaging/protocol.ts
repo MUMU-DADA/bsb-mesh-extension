@@ -90,6 +90,8 @@ export interface FetchSegmentsResponse {
   rttMs?: number;
   segments: SkipSegment[];
   lockedCategories: SegmentCategory[];
+  lockReasons?: Partial<Record<SegmentCategory, string>>;
+  userVotes?: Record<string, 'up' | 'down'>;
   fromCache?: boolean;
   error?: string;
 }
@@ -109,7 +111,32 @@ export interface VoteSegmentResponse {
   nodeUrl?: string;
   eventId?: string;
   rev?: number;
+  activeVote?: 'up' | 'down' | null;
   error?: string;
+}
+
+/** Messages sent from Popup directly to the active video tab's content script. */
+export type TabContentRequest =
+  | { type: 'GET_TAB_STATE' }
+  | {
+      type: 'TAB_ACTION';
+      action: 'open_panel' | 'toggle_mark' | 'refresh_segments' | 'toggle_whitelist';
+    };
+
+export interface TabVideoStateResponse {
+  active: boolean;
+  service?: ServiceName;
+  videoId?: string;
+  cid?: string;
+  segmentCount?: number;
+  autoSkippedSeconds?: number;
+  netDurationSeconds?: number;
+  channelId?: string;
+  channelName?: string;
+  channelWhitelisted?: boolean;
+  sourceNodeName?: string;
+  sourceRttMs?: number;
+  isMarking?: boolean;
 }
 
 export interface NativeIdentityResponse {

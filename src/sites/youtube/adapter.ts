@@ -1,5 +1,5 @@
 import type { MediaContext, SegmentCategory } from '../../core/types';
-import type { PlayableVideoElement, SiteAdapter } from '../adapter';
+import type { ChannelInfo, PlayableVideoElement, SiteAdapter } from '../adapter';
 
 /** Mirrors YOUTUBE_CATEGORIES in bsb-mesh/src/sites.rs. */
 export const YOUTUBE_CATEGORIES: readonly SegmentCategory[] = [
@@ -72,6 +72,27 @@ export class YouTubeAdapter implements SiteAdapter {
     );
   }
 
+  extractChannelInfo(doc: Document): ChannelInfo | null {
+    const selectors = [
+      'ytd-video-owner-renderer #channel-name a[href]',
+      'ytd-video-owner-renderer a.yt-simple-endpoint[href]',
+      '#owner ytd-channel-name a[href]',
+      'ytmusic-player-bar .byline a[href]',
+      '.ytp-title-channel-logo[href]',
+    ];
+    for (const sel of selectors) {
+      const link = doc.querySelector<HTMLAnchorElement>(sel);
+      if (!link) continue;
+      const rawHref = link.getAttribute('href') ?? '';
+      const m = rawHref.match(/\/?(channel\/[^/?#]+|@[^/?#]+|c\/[^/?#]+|user\/[^/?#]+)/i);
+      if (!m?.[1]) continue;
+      const id = m[1].toLowerCase();
+      const name = (link.textContent ?? link.getAttribute('aria-label') ?? '').trim() || m[1];
+      return { id, name };
+    }
+    return null;
+  }
+
   findVideoElement(doc: Document): PlayableVideoElement | null {
     if (window.location.pathname.startsWith('/shorts/')) {
       const shortsVideo = doc.querySelector<PlayableVideoElement>(
@@ -82,7 +103,8 @@ export class YouTubeAdapter implements SiteAdapter {
     return (
       doc.querySelector<PlayableVideoElement>('#movie_player video.html5-main-video') ??
       doc.querySelector<PlayableVideoElement>('video.html5-main-video') ??
-      doc.querySelector<PlayableVideoElement>('#movie_player video')
+      doc.querySelector<PlayableVideoElement>('#movie_player video') ??
+      doc.querySelector<PlayableVideoElement>('ytmusic-player video')
     );
   }
 
@@ -90,6 +112,7 @@ export class YouTubeAdapter implements SiteAdapter {
     return (
       doc.querySelector<HTMLElement>('#movie_player .ytp-progress-bar') ??
       doc.querySelector<HTMLElement>('.ytp-progress-bar') ??
+      doc.querySelector<HTMLElement>('ytmusic-player-bar #progress-bar #sliderBar') ??
       doc.querySelector<HTMLElement>('#movie_player .ytp-progress-list')
     );
   }
@@ -97,12 +120,16 @@ export class YouTubeAdapter implements SiteAdapter {
   findProgressHoverTarget(doc: Document): HTMLElement | null {
     return (
       doc.querySelector<HTMLElement>('#movie_player .ytp-progress-bar-container') ??
+      doc.querySelector<HTMLElement>('ytmusic-player-bar #progress-bar') ??
       this.findProgressBarHost(doc)
     );
   }
 
   findDurationDisplay(doc: Document): HTMLElement | null {
-    return doc.querySelector<HTMLElement>('#movie_player .ytp-time-duration');
+    return (
+      doc.querySelector<HTMLElement>('#movie_player .ytp-time-duration') ??
+      doc.querySelector<HTMLElement>('ytmusic-player-bar .time-info')
+    );
   }
 
   findPlayerContainer(doc: Document): HTMLElement | null {
@@ -114,12 +141,16 @@ export class YouTubeAdapter implements SiteAdapter {
     }
     return (
       doc.querySelector<HTMLElement>('#movie_player') ??
-      doc.querySelector<HTMLElement>('.html5-video-player')
+      doc.querySelector<HTMLElement>('.html5-video-player') ??
+      doc.querySelector<HTMLElement>('ytmusic-player')
     );
   }
 
   findControlsBar(doc: Document): HTMLElement | null {
-    return doc.querySelector<HTMLElement>('#movie_player .ytp-right-controls');
+    return (
+      doc.querySelector<HTMLElement>('#movie_player .ytp-right-controls') ??
+      doc.querySelector<HTMLElement>('ytmusic-player-bar .right-controls-buttons')
+    );
   }
 
   observeNavigation(onChange: () => void): () => void {

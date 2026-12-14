@@ -240,4 +240,58 @@ describe('PlaybackEngine state machine', () => {
     expect(engine.getNextActionBoundary(26.0)).toBe(40.0);
     expect(engine.getNextActionBoundary(50.0)).toBeNull();
   });
+
+  it('supports POI auto-jump, channel whitelist, minSkipDurationSec, and mute reset restoration', () => {
+    const engine = new PlaybackEngine();
+
+    // 1. POI auto-jump when poi_highlight === auto_skip, and undo jumps back to 0:00
+    engine.setSegments(
+      [
+        seg({ UUID: 'poi1', segment: [45.5, 45.5], category: 'poi_highlight', actionType: 'poi' }),
+        seg({ UUID: 'short1', segment: [60, 61.2], category: 'sponsor', actionType: 'skip' }),
+        seg({ UUID: 'mute1', segment: [70, 80], category: 'jumpscare', actionType: 'mute' }),
+      ],
+      { poi_highlight: 'auto_skip', sponsor: 'auto_skip', jumpscare: 'mute' },
+    );
+    engine.updateOptions({ minSkipDurationSec: 2.0, channelWhitelisted: false });
+
+    const autoPoi = engine.tick(1.0, {
+      isAdPlaying: false,
+      currentlyMuted: false,
+      videoDuration: 120,
+    });
+    expect(autoPoi.seekTo).toBe(45.5);
+    expect(autoPoi.autoSkipped?.UUID).toBe('poi1');
+    expect(engine.undoSkip('poi1')?.targetTime).toBe(0);
+
+    // 2. minSkipDurationSec filters out 1.2s sponsor (< 2.0s)
+    const shortTick = engine.tick(60.2, {
+      isAdPlaying: false,
+      currentlyMuted: false,
+      videoDuration: 120,
+    });
+    expect(shortTick.seekTo).toBeUndefined();
+    expect(engine.computeNetDuration(120).autoSkippedSeconds).toBe(0);
+
+    // 3. Mute segment restores original mute state if reset mid-segment (e.g. SPA video switch)
+    const enteredMute = engine.tick(72.0, {
+      isAdPlaying: false,
+      currentlyMuted: false,
+      videoDuration: 120,
+    });
+    expect(enteredMute.desiredMuted).toBe(true);
+    const restoreOnSwitch = engine.setSegments([], { sponsor: 'auto_skip' });
+    expect(restoreOnSwitch).toBe(false);
+
+    // 4. Whitelisted channel suppresses auto-skip while keeping segments visible
+    engine.setSegments([seg({ UUID: 's1', segment: [10, 25], category: 'sponsor' })], {
+      sponsor: 'auto_skip',
+    });
+    engine.updateOptions({ channelWhitelisted: true });
+    expect(engine.getVisibleSegments()).toHaveLength(1);
+    expect(
+      engine.tick(12, { isAdPlaying: false, currentlyMuted: false, videoDuration: 120 }).seekTo,
+    ).toBeUndefined();
+    expect(engine.getNextActionBoundary(5)).toBeNull();
+  });
 });

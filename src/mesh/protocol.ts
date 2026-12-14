@@ -151,6 +151,50 @@ export async function fetchLockCategoriesByHash(
   return [...locked];
 }
 
+export interface LockReasonApiItem {
+  category: SegmentCategory;
+  locked: number;
+  reason: string;
+  userID?: string;
+  userName?: string;
+}
+
+/**
+ * Fetches human-readable moderator lock reasons via `GET /api/lockReason`.
+ * Only called when `fetchLockCategoriesByHash` already reported locked categories,
+ * preserving privacy-first hash-prefix lookups for all normal videos.
+ */
+export async function fetchLockReasons(
+  baseUrl: string,
+  videoId: string,
+  service: ServiceName,
+  categories: readonly SegmentCategory[],
+  options?: FetchOptions,
+): Promise<Partial<Record<SegmentCategory, string>>> {
+  if (categories.length === 0) return {};
+  const search = new URLSearchParams({
+    videoID: videoId,
+    service,
+    categories: JSON.stringify(categories),
+  });
+  const { response } = await fetchWithTimeout(
+    `${baseUrl}/api/lockReason?${search.toString()}`,
+    { method: 'GET', headers: { Accept: 'application/json' } },
+    options,
+  );
+  if (!response.ok) return {};
+  const items = (await response.json()) as LockReasonApiItem[];
+  const map: Partial<Record<SegmentCategory, string>> = {};
+  for (const item of items) {
+    if (!item || !item.category) continue;
+    const reason = (item.reason ?? '').trim();
+    if (reason) {
+      map[item.category] = item.userName ? `${reason} (${item.userName})` : reason;
+    }
+  }
+  return map;
+}
+
 /**
  * Broadcasts locally signed post-quantum `SignedEvent`s (`v = 2`, `origin = "native"`)
  * directly to `POST /fed/v1/events`. Works on any healthy node without legacy bridges.

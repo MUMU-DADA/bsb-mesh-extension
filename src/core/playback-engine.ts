@@ -47,6 +47,13 @@ export interface NetDurationSummary {
   autoSkippedSeconds: number;
 }
 
+export interface PlaybackEngineOptions {
+  /** Minimum segment duration in seconds eligible for auto-skip (0 = no minimum). */
+  minSkipDurationSec?: number;
+  /** When true, auto-skip, auto-mute, and auto-POI-jump are suppressed for this creator. */
+  channelWhitelisted?: boolean;
+}
+
 export interface PreviewRange {
   mode: PreviewMode;
   start: number;
@@ -113,21 +120,43 @@ export class PlaybackEngine {
   private lastAutoSkipped: SkipSegment | null = null;
   private previewRange: PreviewRange | null = null;
   private lastTickTime = 0;
+  private minSkipDurationSec = 0;
+  private channelWhitelisted = false;
 
   setSegments(
     segments: readonly SkipSegment[],
     behaviors: Readonly<Partial<Record<SegmentCategory, CategoryBehavior>>>,
-  ): void {
+  ): boolean | null {
     this.segments = [...segments].sort((a, b) => a.segment[0] - b.segment[0]);
     this.behaviors = behaviors;
-    this.resetPlaybackState();
+    return this.resetPlaybackState();
   }
 
   updateBehaviors(behaviors: Readonly<Partial<Record<SegmentCategory, CategoryBehavior>>>): void {
     this.behaviors = behaviors;
   }
 
-  resetPlaybackState(): void {
+  updateOptions(opts: PlaybackEngineOptions): void {
+    if (opts.minSkipDurationSec !== undefined) {
+      this.minSkipDurationSec =
+        Number.isFinite(opts.minSkipDurationSec) && opts.minSkipDurationSec > 0
+          ? opts.minSkipDurationSec
+          : 0;
+    }
+    if (opts.channelWhitelisted !== undefined) {
+      this.channelWhitelisted = Boolean(opts.channelWhitelisted);
+    }
+  }
+
+  /**
+   * Returns the user's pre-mute audio state if a mute segment is currently holding the player muted.
+   */
+  getActiveMuteRestoreState(): boolean | null {
+    return this.activeMutedUuid !== null ? (this.preMuteUserState ?? false) : null;
+  }
+
+  resetPlaybackState(): boolean | null {
+    const restoreMuted = this.getActiveMuteRestoreState();
     this.skippedUuids.clear();
     this.unskippedUuids.clear();
     this.dismissedPromptUuids.clear();
@@ -138,6 +167,7 @@ export class PlaybackEngine {
     this.lastAutoSkipped = null;
     this.previewRange = null;
     this.lastTickTime = 0;
+    return restoreMuted;
   }
 
   getAllSegments(): readonly SkipSegment[] {
@@ -230,10 +260,14 @@ export class PlaybackEngine {
     if (!Number.isFinite(videoDuration) || videoDuration <= 0) {
       return { totalDuration: 0, netDuration: 0, autoSkippedSeconds: 0 };
     }
+    if (this.channelWhitelisted) {
+      return { totalDuration: videoDuration, netDuration: videoDuration, autoSkippedSeconds: 0 };
+    }
     const intervals: Array<[number, number]> = [];
     for (const seg of this.getVisibleSegments()) {
       if (seg.actionType !== 'skip') continue;
       if ((this.behaviors[seg.category] ?? 'show_only') !== 'auto_skip') continue;
+      if (seg.segment[1] - seg.segment[0] < this.minSkipDurationSec) continue;
       const start = Math.max(0, Math.min(videoDuration, seg.segment[0]));
       const end = Math.max(start, Math.min(videoDuration, seg.segment[1]));
       if (end > start) {
@@ -323,6 +357,10 @@ export class PlaybackEngine {
       }
     }
 
+    if (this.channelWhitelisted) {
+      return null;
+    }
+
     for (const seg of this.getVisibleSegments()) {
       if (seg.actionType !== 'skip' && seg.actionType !== 'mute') continue;
       const behavior = this.behaviors[seg.category] ?? 'show_only';
@@ -332,6 +370,7 @@ export class PlaybackEngine {
       const isMute = seg.actionType === 'mute' || behavior === 'mute';
 
       if (seg.actionType === 'skip' && behavior === 'auto_skip') {
+        if (end - start < this.minSkipDurationSec) continue;
         if (!this.skippedUuids.has(seg.UUID) && !this.unskippedUuids.has(seg.UUID)) {
           consider(start);
         }
@@ -384,7 +423,8 @@ export class PlaybackEngine {
     if (!seg) return null;
     this.unskippedUuids.add(uuid);
     this.skippedUuids.delete(uuid);
-    return { targetTime: seg.segment[0], segment: seg };
+    // Undoing an auto-jump to a POI highlight returns cleanly to video start (0:00).
+    return { targetTime: seg.actionType === 'poi' ? 0 : seg.segment[0], segment: seg };
   }
 
   /**
@@ -396,7 +436,10 @@ export class PlaybackEngine {
     this.unskippedUuids.delete(uuid);
     this.skippedUuids.add(uuid);
     this.lastAutoSkipped = seg;
-    return { targetTime: seg.segment[1], segment: seg };
+    return {
+      targetTime: seg.actionType === 'poi' ? seg.segment[0] : seg.segment[1],
+      segment: seg,
+    };
   }
 
   /**
@@ -544,6 +587,52 @@ export class PlaybackEngine {
 
     const visible = this.getVisibleSegments();
 
+    // If the creator/channel is whitelisted, suppress auto-skip/auto-mute/auto-POI
+    // while cleanly restoring any prior mute state.
+    if (this.channelWhitelisted) {
+      let desiredMuted: boolean | undefined;
+      if (this.activeMutedUuid !== null) {
+        const restoreTo = this.preMuteUserState ?? false;
+        this.activeMutedUuid = null;
+        this.preMuteUserState = null;
+        if (options.currentlyMuted !== restoreTo) {
+          desiredMuted = restoreTo;
+        }
+      }
+      return {
+        manualPrompt: null,
+        activeMute: null,
+        desiredMuted,
+        activeChapter,
+      };
+    }
+
+    // 0.5 Auto-jump to primary POI highlight when user set `poi_highlight` to `auto_skip`.
+    if ((this.behaviors.poi_highlight ?? 'show_only') === 'auto_skip') {
+      const poi = this.getPrimaryPoi();
+      if (
+        poi &&
+        poi.segment[0] > 0.5 &&
+        currentTime < poi.segment[0] - 0.5 &&
+        !this.skippedUuids.has(poi.UUID) &&
+        !this.unskippedUuids.has(poi.UUID)
+      ) {
+        const safeTarget =
+          options.videoDuration > 0
+            ? Math.min(poi.segment[0], Math.max(0, options.videoDuration - 0.02))
+            : poi.segment[0];
+        this.skippedUuids.add(poi.UUID);
+        this.lastAutoSkipped = poi;
+        return {
+          seekTo: safeTarget,
+          autoSkipped: poi,
+          manualPrompt: null,
+          activeMute: null,
+          activeChapter,
+        };
+      }
+    }
+
     // 1. Evaluate auto-skip segments first (skip takes precedence over mute/prompts).
     for (const seg of visible) {
       if (seg.actionType !== 'skip') continue;
@@ -552,6 +641,7 @@ export class PlaybackEngine {
       if (this.skippedUuids.has(seg.UUID) || this.unskippedUuids.has(seg.UUID)) continue;
 
       const [start, end] = seg.segment;
+      if (end - start < this.minSkipDurationSec) continue;
       if (currentTime >= start && currentTime < end - 0.04) {
         const chainedEnd = this.resolveChainedSkipEnd(end, visible);
         const safeTarget =

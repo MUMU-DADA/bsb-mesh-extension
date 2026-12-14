@@ -43,6 +43,11 @@ export interface ControlBarMetrics {
   margin: string;
 }
 
+export interface ChannelInfo {
+  id: string;
+  name: string;
+}
+
 export interface SiteAdapter {
   /** Canonical service name matching bsb-mesh `src/sites.rs` (e.g. "Bilibili", "YouTube"). */
   readonly service: ServiceName;
@@ -65,6 +70,9 @@ export interface SiteAdapter {
 
   /** Returns true when a platform pre-roll/mid-roll ad is playing (skip engine must pause). */
   isAdPlaying(doc: Document): boolean;
+
+  /** Optional creator/channel identity extraction for per-channel whitelisting. */
+  extractChannelInfo?(doc: Document): ChannelInfo | null;
 
   /** Locates the active primary playable video element. */
   findVideoElement(doc: Document): PlayableVideoElement | null;

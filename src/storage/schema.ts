@@ -3,6 +3,7 @@ import { MAINNET_PROFILE, type NetworkProfile } from '../core/networks';
 import type {
   BuiltinCategory,
   CategoryBehavior,
+  DraftSegment,
   LocalStats,
   MeshNodeRecord,
   SegmentCategory,
@@ -10,6 +11,19 @@ import type {
 } from '../core/types';
 
 export type LocaleCode = 'zh-CN' | 'en';
+
+export interface WhitelistedChannel {
+  service: ServiceName;
+  id: string;
+  name: string;
+  addedAt: number;
+}
+
+export interface PersistedVideoDrafts {
+  drafts: DraftSegment[];
+  pendingMarkStart: number | null;
+  updatedAt: number;
+}
 
 export interface ExtensionSettings {
   enabled: boolean;
@@ -21,10 +35,18 @@ export interface ExtensionSettings {
   /** Per-site enable toggles; absent keys default to true so future sites auto-enable. */
   enabledSites: Record<ServiceName, boolean>;
   categoryBehaviors: Partial<Record<SegmentCategory, CategoryBehavior>>;
+  /** Optional custom hex colors (`#rrggbb`) overriding default category colors. */
+  categoryColors: Partial<Record<SegmentCategory, string>>;
   showProgressBarSegments: boolean;
   showFullVideoLabels: boolean;
   showPlayerButtons: boolean;
+  /** When false, auto-skip runs silently without popping up the skip toast. */
+  showSkipNotice: boolean;
   noticeDurationMs: number;
+  /** Skip auto-skipping segments shorter than this threshold (seconds, 0 = disabled). */
+  minSkipDurationSec: number;
+  /** Creators/channels whose videos should not be auto-skipped or auto-muted. */
+  whitelistedChannels: WhitelistedChannel[];
   /** Report anonymous segment skip counts to `/api/viewedVideoSponsorTime`. */
   trackSkipViews: boolean;
   keybinds: KeybindConfig;
@@ -49,6 +71,8 @@ export const STORAGE_KEYS = {
   MESH_POOL: 'bsb_mesh_pool_v2',
   LOCAL_STATS: 'bsb_mesh_local_stats_v1',
   VOTE_REVS: 'bsb_mesh_vote_revs_v1',
+  DRAFTS: 'bsb_mesh_drafts_v1',
+  USER_VOTES: 'bsb_mesh_user_votes_v1',
 } as const;
 
 export const DEFAULT_CATEGORY_BEHAVIORS: Record<BuiltinCategory, CategoryBehavior> = {
@@ -85,10 +109,14 @@ export function createDefaultSettings(): ExtensionSettings {
       YouTube: true,
     },
     categoryBehaviors: { ...DEFAULT_CATEGORY_BEHAVIORS },
+    categoryColors: {},
     showProgressBarSegments: true,
     showFullVideoLabels: true,
     showPlayerButtons: true,
+    showSkipNotice: true,
     noticeDurationMs: 5_000,
+    minSkipDurationSec: 0,
+    whitelistedChannels: [],
     trackSkipViews: true,
     keybinds: { ...DEFAULT_KEYBINDS },
     masterSeedHex: null,
@@ -126,6 +154,21 @@ export function mergeSettingsWithDefaults(
       ...defaults.categoryBehaviors,
       ...(raw.categoryBehaviors ?? {}),
     },
+    categoryColors: {
+      ...(raw.categoryColors ?? {}),
+    },
+    minSkipDurationSec:
+      typeof raw.minSkipDurationSec === 'number' &&
+      Number.isFinite(raw.minSkipDurationSec) &&
+      raw.minSkipDurationSec >= 0
+        ? Math.min(60, raw.minSkipDurationSec)
+        : defaults.minSkipDurationSec,
+    whitelistedChannels: Array.isArray(raw.whitelistedChannels)
+      ? raw.whitelistedChannels.filter(
+          (ch): ch is WhitelistedChannel =>
+            Boolean(ch && typeof ch.service === 'string' && typeof ch.id === 'string'),
+        )
+      : defaults.whitelistedChannels,
     keybinds: {
       ...defaults.keybinds,
       ...(raw.keybinds ?? {}),
