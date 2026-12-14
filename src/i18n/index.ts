@@ -74,8 +74,14 @@ export interface MessageCatalog {
   keyIsolationWarning: string;
   suiteLabel: string;
   downloadKeyBtn: string;
+  importIdentityFileBtn: string;
   importSeedBtn: string;
   rotateKeyBtn: string;
+  rotateKeyConfirm: string;
+  identityTransferTitle: string;
+  identityTransferDesc: string;
+  lazyClaimHint: string;
+  claimedRevLabel: (rev: number) => string;
   saveBtn: string;
   savedToast: string;
   usernameLabel: string;
@@ -170,9 +176,16 @@ const ZH_CN: MessageCatalog = {
   keyIsolationWarning:
     '安全警告：切勿将测试网密钥、节点密钥或创世密钥导入日常扩展；也不要把本扩展的主种子用于其他网络。',
   suiteLabel: '签名套件',
-  downloadKeyBtn: '导出 .key 备份',
-  importSeedBtn: '导入种子',
-  rotateKeyBtn: '生成新密钥',
+  downloadKeyBtn: '导出当前身份 (.key)',
+  importIdentityFileBtn: '导入已有身份 (.key)',
+  importSeedBtn: '应用粘贴种子',
+  rotateKeyBtn: '生成全新身份',
+  rotateKeyConfirm: '生成全新身份将替换当前本地私钥种子。如果尚未导出备份，旧身份将无法找回。确认继续？',
+  identityTransferTitle: '身份迁移与备份',
+  identityTransferDesc:
+    '导出标准 64 位主种子 .key 文件以便在其他浏览器或设备恢复同一身份；也可直接导入已有的 .key 身份文件（兼容 bsb-mesh keygen 导出的 Suite-1 密钥）。',
+  lazyClaimHint: '尚未向主网声明昵称：首次提交片段或投票时将自动声明默认名，也可在下方随时手动广播。',
+  claimedRevLabel: (rev) => `已签名广播至主网（rev ${rev}）`,
   revealBtn: '显示',
   hideBtn: '隐藏',
   copyBtn: '复制',
@@ -307,9 +320,18 @@ const EN: MessageCatalog = {
   keyIsolationWarning:
     'Security notice: never reuse testnet, node, bridge, or genesis keys inside this browser extension.',
   suiteLabel: 'Signature Suite',
-  downloadKeyBtn: 'Export .key',
-  importSeedBtn: 'Import Seed',
-  rotateKeyBtn: 'Generate New Key',
+  downloadKeyBtn: 'Export Identity (.key)',
+  importIdentityFileBtn: 'Import Existing Identity (.key)',
+  importSeedBtn: 'Apply Pasted Seed',
+  rotateKeyBtn: 'Generate New Identity',
+  rotateKeyConfirm:
+    'Generating a new identity replaces your local master seed. Export a .key backup first or your current identity cannot be recovered. Continue?',
+  identityTransferTitle: 'Identity Backup & Migration',
+  identityTransferDesc:
+    'Export your standard 64-hex .key file to restore this identity on another browser or device, or import an existing Suite-1 .key file.',
+  lazyClaimHint:
+    'Not yet claimed on-chain: your concise default name will be automatically signed & broadcast on your first submission or vote, or broadcast manually below.',
+  claimedRevLabel: (rev) => `Broadcast on-chain (rev ${rev})`,
   revealBtn: 'Reveal',
   hideBtn: 'Hide',
   copyBtn: 'Copy',

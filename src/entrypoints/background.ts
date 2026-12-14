@@ -4,6 +4,7 @@ import {
   DEFAULT_SUBMIT_POW_BITS,
   DEFAULT_VOTE_POW_BITS,
   deriveNativeKeypair,
+  formatDefaultDisplayName,
   generateMasterSeedHex,
   MAX_DISPLAY_PROFILE_POW_BITS,
   parseMasterSeedHex,
@@ -19,6 +20,7 @@ import {
   fetchFedNetwork,
   fetchLockCategoriesByHash,
   fetchNodeCapabilities,
+  fetchRemoteProfileState,
   fetchSkipSegmentsByHash,
   fetchUserInfoByKeyId,
   postFedEvents,
@@ -66,6 +68,7 @@ const segmentCache = new Map<string, CachedSegmentPayload>();
 const inFlightSegmentQueries = new Map<string, Promise<FetchSegmentsResponse>>();
 let discoveryInFlight: Promise<MeshPoolState> | null = null;
 let cachedKeypair: NativeHybridKeypair | null = null;
+const defaultProfileClaimInFlight = new Set<string>();
 
 async function loadSettings(): Promise<ExtensionSettings> {
   const stored = await browser.storage.local.get(STORAGE_KEYS.SETTINGS);
@@ -436,6 +439,7 @@ async function handleSubmitSegments(
       const { result } = await postFedEvents(candidate.url, signedEvents);
       if (result.accepted > 0 || result.duplicates > 0) {
         invalidateVideoCache(msg.service, msg.videoId);
+        void ensureDefaultDisplayProfileOnFirstWrite(kp, candidate);
         return {
           ok: true,
           nodeUrl: candidate.url,
@@ -500,6 +504,7 @@ async function handleVoteSegment(
     try {
       const { result } = await postFedEvents(candidate.url, [signed]);
       if (result.accepted > 0 || result.duplicates > 0) {
+        void ensureDefaultDisplayProfileOnFirstWrite(kp, candidate);
         return { ok: true, nodeUrl: candidate.url, eventId: signed.event_id, rev };
       }
       lastError = result.errors.join('; ') || 'Vote rejected by node';
@@ -508,6 +513,57 @@ async function handleVoteSegment(
     }
   }
   return { ok: false, error: lastError };
+}
+
+async function ensureDefaultDisplayProfileOnFirstWrite(
+  kp: NativeHybridKeypair,
+  targetNode: MeshNodeRecord,
+): Promise<void> {
+  if (defaultProfileClaimInFlight.has(kp.keyId)) {
+    return;
+  }
+  const settings = await loadSettings();
+  if (settings.displayProfileRev > 0 || settings.displayName) {
+    return;
+  }
+
+  defaultProfileClaimInFlight.add(kp.keyId);
+  try {
+    // Check if this key_id already has an on-chain profile (e.g. imported identity) so we never overwrite it.
+    const remote = await fetchRemoteProfileState(targetNode.url, kp.keyId, {
+      timeoutMs: 5_000,
+    }).catch(() => ({ displayName: null, maxRev: 0 }));
+
+    if (remote.maxRev > 0) {
+      const latest = await loadSettings();
+      await saveSettings({
+        ...latest,
+        displayName: remote.displayName ?? latest.displayName,
+        displayProfileRev: Math.max(latest.displayProfileRev, remote.maxRev),
+      });
+      return;
+    }
+
+    const defaultName = formatDefaultDisplayName(kp.keyId);
+    const powBits = Math.min(
+      MAX_DISPLAY_PROFILE_POW_BITS,
+      targetNode.votePowBits ?? MAX_DISPLAY_PROFILE_POW_BITS,
+    );
+    const signedProfile = await buildSignedDisplayProfileV1(kp, defaultName, 1, Date.now(), powBits);
+    const { result } = await postFedProfiles(targetNode.url, [signedProfile]);
+    if (result.accepted > 0 || result.duplicates > 0) {
+      const latest = await loadSettings();
+      await saveSettings({
+        ...latest,
+        displayName: defaultName,
+        displayProfileRev: Math.max(latest.displayProfileRev, 1),
+      });
+    }
+  } catch {
+    // Best-effort background claim; user can still set/broadcast explicitly in Options.
+  } finally {
+    defaultProfileClaimInFlight.delete(kp.keyId);
+  }
 }
 
 async function handleSetDisplayName(
@@ -532,7 +588,10 @@ async function handleSetDisplayName(
     return { ok: false, error: 'No healthy bsb-mesh node available' };
   }
 
-  const nextRev = settings.displayProfileRev + 1;
+  const remote = await fetchRemoteProfileState(ranked[0]!.url, kp.keyId, {
+    timeoutMs: 4_000,
+  }).catch(() => ({ displayName: null, maxRev: 0 }));
+  const nextRev = Math.max(settings.displayProfileRev, remote.maxRev) + 1;
   const powBits = Math.min(
     MAX_DISPLAY_PROFILE_POW_BITS,
     ranked[0]!.votePowBits ?? MAX_DISPLAY_PROFILE_POW_BITS,
@@ -842,11 +901,24 @@ export default defineBackground(() => {
           }
           const settings = await loadSettings();
           cachedKeypair = deriveNativeKeypair(parsed);
+          const pool = await loadPool(settings);
+          const node =
+            rankNodesForRequest(pool.nodes, {
+              service: 'Bilibili',
+              intent: 'read',
+              expectedNetworkId: settings.activeNetwork.networkId || undefined,
+              pinnedNodeUrl: settings.pinnedNodeUrl,
+            })[0] ?? pool.nodes[0];
+          const remote = node
+            ? await fetchRemoteProfileState(node.url, cachedKeypair.keyId, {
+                timeoutMs: 4_000,
+              }).catch(() => ({ displayName: null, maxRev: 0 }))
+            : { displayName: null, maxRev: 0 };
           await saveSettings({
             ...settings,
             masterSeedHex: parsed,
-            displayName: null,
-            displayProfileRev: 0,
+            displayName: remote.displayName,
+            displayProfileRev: remote.maxRev,
           });
           return { ok: true };
         })();

@@ -258,3 +258,45 @@ export async function fetchUserInfoByKeyId(
   );
   return data;
 }
+
+/**
+ * Looks up the latest on-chain `SignedDisplayProfile` revision for a native `key_id`
+ * so imported identities can safely bump `rev` without colliding with prior updates.
+ */
+export async function fetchRemoteProfileState(
+  baseUrl: string,
+  keyId: string,
+  options?: FetchOptions,
+): Promise<{ displayName: string | null; maxRev: number }> {
+  let sinceSeq = 0;
+  let maxRev = 0;
+  let displayName: string | null = null;
+
+  for (let page = 0; page < 5; page += 1) {
+    const { data } = await fetchJson<{
+      profiles?: Array<{
+        subject_kind?: string;
+        subject_id?: string;
+        display_name?: string;
+        rev?: number;
+      }>;
+      last_seq?: number;
+      has_more?: boolean;
+    }>(`${baseUrl}/fed/v1/profiles?since_seq=${sinceSeq}&limit=500`, options);
+
+    for (const p of data.profiles ?? []) {
+      if (p.subject_kind === 'pubkey' && p.subject_id === keyId && typeof p.rev === 'number') {
+        if (p.rev > maxRev) {
+          maxRev = p.rev;
+          displayName = p.display_name ?? null;
+        }
+      }
+    }
+    if (!data.has_more || !data.last_seq || data.last_seq <= sinceSeq) {
+      break;
+    }
+    sinceSeq = data.last_seq;
+  }
+
+  return { displayName, maxRev };
+}

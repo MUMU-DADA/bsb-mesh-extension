@@ -133,6 +133,9 @@ export function OptionsApp() {
   };
 
   const handleRotateSeed = async () => {
+    if (!window.confirm(t.rotateKeyConfirm)) {
+      return;
+    }
     const res = (await browser.runtime.sendMessage({
       type: 'ROTATE_MASTER_SEED',
     })) as BasicActionResponse;
@@ -143,6 +146,22 @@ export function OptionsApp() {
     }
   };
 
+  const handleImportKeyFile = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    const res = (await browser.runtime.sendMessage({
+      type: 'IMPORT_MASTER_SEED',
+      masterSeedHex: text,
+    })) as BasicActionResponse;
+    if (res.ok) {
+      notify(t.savedToast);
+      await loadNativeIdentity();
+      await loadAll();
+    } else {
+      notify(res.error ?? 'Invalid .key file (expected 64 lowercase hex seed on line 1)', false);
+    }
+  };
+
   const handleDownloadKeyFile = () => {
     if (!identity?.masterSeedHex) return;
     // Matches bsb-mesh secret key file format (Line 1: 64 lowercase hex seed; Suite 1 default).
@@ -150,7 +169,7 @@ export function OptionsApp() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `bsb-mesh-author-${identity.keyId.slice(0, 12)}.key`;
+    a.download = `bsb-mesh-identity-${identity.keyId.slice(0, 8)}.key`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -513,13 +532,43 @@ export function OptionsApp() {
 
       {tab === 'identity' && (
         <section class="panel">
-          <div class="info-box">
-            <div class="cat-title">
-              <strong>{t.suiteLabel}</strong>
-              <span class="site-badge">Suite 0x01 · Ed25519 + ML-DSA-44 (FIPS 204)</span>
+          <div class="identity-hero">
+            <div class="identity-hero-text">
+              <div class="cat-title">
+                <strong>{t.identityTransferTitle}</strong>
+                <span class="site-badge">Suite 0x01 · Ed25519 + ML-DSA-44</span>
+              </div>
+              <p class="muted">{t.identityTransferDesc}</p>
             </div>
-            <p class="muted">{t.masterSeedHint}</p>
+            <div class="identity-hero-actions">
+              <button
+                type="button"
+                class="btn-lg"
+                disabled={!identity?.masterSeedHex}
+                onClick={handleDownloadKeyFile}
+              >
+                📤 {t.downloadKeyBtn}
+              </button>
+              <label class="file-btn btn-lg import-primary">
+                📥 {t.importIdentityFileBtn}
+                <input
+                  type="file"
+                  accept=".key,.txt,text/plain"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const input = e.target as HTMLInputElement;
+                    void handleImportKeyFile(input.files?.[0]);
+                    input.value = '';
+                  }}
+                />
+              </label>
+              <button type="button" class="danger btn-lg" onClick={() => void handleRotateSeed()}>
+                🔄 {t.rotateKeyBtn}
+              </button>
+            </div>
           </div>
+
+          <div class="consensus-box err">{t.keyIsolationWarning}</div>
 
           <h3>{t.keyIdLabel}</h3>
           <div class="inline-form">
@@ -535,6 +584,7 @@ export function OptionsApp() {
           </div>
 
           <h3>{t.masterSeedLabel}</h3>
+          <p class="muted">{t.masterSeedHint}</p>
           <div class="inline-form">
             {showSeed ? (
               <input
@@ -564,21 +614,12 @@ export function OptionsApp() {
             </button>
           </div>
 
-          <div class="row-actions">
-            <button type="button" class="secondary" onClick={handleDownloadKeyFile}>
-              {t.downloadKeyBtn}
-            </button>
-            <button type="button" class="danger" onClick={() => void handleRotateSeed()}>
-              {t.rotateKeyBtn}
-            </button>
-          </div>
-
-          <div class="consensus-box err">{t.keyIsolationWarning}</div>
-
           <hr />
           <h3>{t.usernameLabel}</h3>
           <p class="muted">
-            {t.usernameHint} (rev {identity?.displayProfileRev ?? 0})
+            {identity && identity.displayProfileRev > 0
+              ? t.claimedRevLabel(identity.displayProfileRev)
+              : t.lazyClaimHint}
           </p>
           <div class="inline-form">
             <input
