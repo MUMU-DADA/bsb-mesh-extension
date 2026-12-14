@@ -60,9 +60,7 @@ export function OptionsApp() {
     })) as NativeIdentityResponse;
     setIdentity(res);
     setSeedDraft(res.masterSeedHex);
-    if (res.info?.userName) {
-      setDisplayNameDraft(res.info.userName);
-    }
+    setDisplayNameDraft(res.displayName);
   };
 
   useEffect(() => {

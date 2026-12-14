@@ -137,9 +137,9 @@ export function App() {
         </div>
         {status?.keyId && (
           <div class="row">
-            <span class="label">PQ key_id</span>
-            <code class="value" title={status.keyId}>
-              {status.keyId.slice(0, 10)}…{status.keyId.slice(-8)}
+            <span class="label">PQ Identity</span>
+            <code class="value" title={`key_id: ${status.keyId}`}>
+              {status.displayName}
             </code>
           </div>
         )}

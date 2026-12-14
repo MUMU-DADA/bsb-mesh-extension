@@ -7,6 +7,7 @@ import {
   generateMasterSeedHex,
   MAX_DISPLAY_PROFILE_POW_BITS,
   parseMasterSeedHex,
+  resolveEffectiveDisplayName,
   type NativeHybridKeypair,
   type NativeSegmentSubmitPayload,
   type NativeSegmentVotePayload,
@@ -549,7 +550,11 @@ async function handleSetDisplayName(
     try {
       const { result } = await postFedProfiles(candidate.url, [signedProfile]);
       if (result.accepted > 0 || result.duplicates > 0) {
-        await saveSettings({ ...settings, displayProfileRev: nextRev });
+        await saveSettings({
+          ...settings,
+          displayName: signedProfile.display_name,
+          displayProfileRev: nextRev,
+        });
         return { ok: true };
       }
       lastError = result.errors.join('; ') || 'Profile rejected by node';
@@ -610,6 +615,11 @@ export default defineBackground(() => {
             ensureNativeKeypair(),
           ]);
           const pool = await loadPool(settings);
+          const resolvedName = resolveEffectiveDisplayName(
+            undefined,
+            kp.keyId,
+            settings.displayName,
+          );
           return {
             networkName: settings.activeNetwork.name || MAINNET_PROFILE.name,
             networkId: settings.activeNetwork.networkId,
@@ -618,6 +628,7 @@ export default defineBackground(() => {
             lastDiscoveryAt: pool.lastDiscoveryAt,
             localStats,
             keyId: kp.keyId,
+            displayName: resolvedName.displayName,
           };
         })();
 
@@ -629,6 +640,11 @@ export default defineBackground(() => {
             loadLocalStats(),
             ensureNativeKeypair(),
           ]);
+          const resolvedName = resolveEffectiveDisplayName(
+            undefined,
+            kp.keyId,
+            settings.displayName,
+          );
           return {
             networkName: settings.activeNetwork.name,
             networkId: settings.activeNetwork.networkId,
@@ -637,6 +653,7 @@ export default defineBackground(() => {
             lastDiscoveryAt: pool.lastDiscoveryAt,
             localStats,
             keyId: kp.keyId,
+            displayName: resolvedName.displayName,
           };
         })();
 
@@ -694,6 +711,7 @@ export default defineBackground(() => {
           const next: ExtensionSettings = {
             ...defaults,
             masterSeedHex: current.masterSeedHex,
+            displayName: current.displayName,
             displayProfileRev: current.displayProfileRev,
           };
           await saveSettings(next);
@@ -764,6 +782,7 @@ export default defineBackground(() => {
           });
           const node = ranked[0] ?? pool.nodes[0];
           if (!node) {
+            const resolved = resolveEffectiveDisplayName(undefined, kp.keyId, settings.displayName);
             return {
               ok: true,
               suite: 1,
@@ -771,11 +790,18 @@ export default defineBackground(() => {
               keyId: kp.keyId,
               pubkeyB64: kp.pubkeyB64,
               masterSeedHex: kp.masterSeedHex,
+              displayName: resolved.displayName,
+              isDefaultDisplayName: resolved.isDefault,
               displayProfileRev: settings.displayProfileRev,
             };
           }
           try {
             const info = await fetchUserInfoByKeyId(node.url, kp.keyId);
+            const resolved = resolveEffectiveDisplayName(
+              info.userName,
+              kp.keyId,
+              settings.displayName,
+            );
             return {
               ok: true,
               suite: 1,
@@ -783,10 +809,13 @@ export default defineBackground(() => {
               keyId: kp.keyId,
               pubkeyB64: kp.pubkeyB64,
               masterSeedHex: kp.masterSeedHex,
+              displayName: resolved.displayName,
+              isDefaultDisplayName: resolved.isDefault,
               displayProfileRev: settings.displayProfileRev,
               info,
             };
           } catch (err) {
+            const resolved = resolveEffectiveDisplayName(undefined, kp.keyId, settings.displayName);
             return {
               ok: false,
               suite: 1,
@@ -794,6 +823,8 @@ export default defineBackground(() => {
               keyId: kp.keyId,
               pubkeyB64: kp.pubkeyB64,
               masterSeedHex: kp.masterSeedHex,
+              displayName: resolved.displayName,
+              isDefaultDisplayName: resolved.isDefault,
               displayProfileRev: settings.displayProfileRev,
               error: err instanceof Error ? err.message : String(err),
             };
@@ -811,7 +842,12 @@ export default defineBackground(() => {
           }
           const settings = await loadSettings();
           cachedKeypair = deriveNativeKeypair(parsed);
-          await saveSettings({ ...settings, masterSeedHex: parsed, displayProfileRev: 0 });
+          await saveSettings({
+            ...settings,
+            masterSeedHex: parsed,
+            displayName: null,
+            displayProfileRev: 0,
+          });
           return { ok: true };
         })();
 
@@ -820,7 +856,12 @@ export default defineBackground(() => {
           const settings = await loadSettings();
           const nextSeed = generateMasterSeedHex();
           cachedKeypair = deriveNativeKeypair(nextSeed);
-          await saveSettings({ ...settings, masterSeedHex: nextSeed, displayProfileRev: 0 });
+          await saveSettings({
+            ...settings,
+            masterSeedHex: nextSeed,
+            displayName: null,
+            displayProfileRev: 0,
+          });
           return { ok: true };
         })();
 

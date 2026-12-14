@@ -122,6 +122,31 @@ export function parseMasterSeedHex(raw: string): string | null {
   return firstLine;
 }
 
+/** Concise default display name derived from the first 8 hex chars of `key_id`. */
+export function formatDefaultDisplayName(keyId: string): string {
+  return `User(${keyId.slice(0, 8)})`;
+}
+
+/**
+ * Resolves the user-facing display name: uses a real non-raw-keyId remote profile name if set,
+ * otherwise falls back to cached local name or the concise `User(<8-hex>)` default.
+ */
+export function resolveEffectiveDisplayName(
+  remoteUserName: string | undefined,
+  keyId: string,
+  localDisplayName?: string | null,
+): { displayName: string; isDefault: boolean } {
+  const trimmedRemote = remoteUserName?.trim() ?? '';
+  if (trimmedRemote && trimmedRemote.toLowerCase() !== keyId.toLowerCase()) {
+    return { displayName: trimmedRemote, isDefault: false };
+  }
+  const trimmedLocal = localDisplayName?.trim() ?? '';
+  if (trimmedLocal && trimmedLocal.toLowerCase() !== keyId.toLowerCase()) {
+    return { displayName: trimmedLocal, isDefault: false };
+  }
+  return { displayName: formatDefaultDisplayName(keyId), isDefault: true };
+}
+
 export interface NativeHybridKeypair {
   suite: typeof SUITE_ED25519_MLDSA44;
   masterSeedHex: string;

@@ -7,9 +7,11 @@ import {
   canonicalJson,
   countLeadingZeroBits,
   deriveNativeKeypair,
+  formatDefaultDisplayName,
   generateMasterSeedHex,
   hexToBytes,
   parseMasterSeedHex,
+  resolveEffectiveDisplayName,
 } from '../src/core/crypto';
 
 // Official Suite-1 (Ed25519 + ML-DSA-44) test vector frozen in bsb-mesh/docs/vectors/hybrid_test_vectors.json
@@ -99,5 +101,17 @@ describe('native Suite-1 (Ed25519 + ML-DSA-44) cryptography', () => {
     expect(canonicalJson({ b: 2, a: 1, c: { z: true, y: null } })).toBe(
       '{"a":1,"b":2,"c":{"y":null,"z":true}}',
     );
+  });
+
+  it('formats concise default User(<8-hex>) display name when remote name is raw key_id', () => {
+    expect(formatDefaultDisplayName(VECTOR_KEY_ID)).toBe('User(c2e7d19d)');
+    expect(resolveEffectiveDisplayName(VECTOR_KEY_ID, VECTOR_KEY_ID, null)).toEqual({
+      displayName: 'User(c2e7d19d)',
+      isDefault: true,
+    });
+    expect(resolveEffectiveDisplayName('Alice', VECTOR_KEY_ID, null)).toEqual({
+      displayName: 'Alice',
+      isDefault: false,
+    });
   });
 });

@@ -80,6 +80,7 @@ export interface MeshStatusResponse {
   lastDiscoveryAt: number;
   localStats: LocalStats;
   keyId: string;
+  displayName: string;
 }
 
 export interface FetchSegmentsResponse {
@@ -118,6 +119,8 @@ export interface NativeIdentityResponse {
   keyId: string;
   pubkeyB64: string;
   masterSeedHex: string;
+  displayName: string;
+  isDefaultDisplayName: boolean;
   displayProfileRev: number;
   info?: UserInfoResponse;
   error?: string;

@@ -33,6 +33,8 @@ export interface ExtensionSettings {
    * Never leaves the browser — all events and display profiles are signed locally.
    */
   masterSeedHex: string | null;
+  /** Cached self-signed display name (null means using concise `User(<8-hex>)` default). */
+  displayName: string | null;
   /** Monotonic revision counter for self-signed `SignedDisplayProfile` (`1..=1_000_000`). */
   displayProfileRev: number;
 }
@@ -90,6 +92,7 @@ export function createDefaultSettings(): ExtensionSettings {
     trackSkipViews: true,
     keybinds: { ...DEFAULT_KEYBINDS },
     masterSeedHex: null,
+    displayName: null,
     displayProfileRev: 0,
   };
 }
