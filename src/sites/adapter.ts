@@ -35,6 +35,14 @@ export interface PlayableVideoElement extends HTMLElement {
  * Mesh routing, hash-prefix queries, playback skip logic, Shadow DOM UI, and
  * segment submission remain completely site-agnostic.
  */
+export interface ControlBarMetrics {
+  buttonWidth: number;
+  buttonHeight: number;
+  alignSelf: 'flex-start' | 'center';
+  iconSize: number;
+  margin: string;
+}
+
 export interface SiteAdapter {
   /** Canonical service name matching bsb-mesh `src/sites.rs` (e.g. "Bilibili", "YouTube"). */
   readonly service: ServiceName;
@@ -78,6 +86,12 @@ export interface SiteAdapter {
 
   /** Preferred control-bar visual height in pixels so injected buttons blend naturally. */
   readonly controlButtonSize?: number;
+
+  /**
+   * Optional dynamic layout metrics for injected control-bar buttons so sites whose
+   * native icons top-align or resize across normal/fullscreen modes stay pixel-aligned.
+   */
+  getControlBarMetrics?(controlsBar: HTMLElement): ControlBarMetrics;
 
   /** Subscribes to SPA route / part-switch changes and returns an unsubscribe handle. */
   observeNavigation(onChange: () => void): () => void;

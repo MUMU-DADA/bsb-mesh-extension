@@ -632,7 +632,17 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     const enabled = isSiteEnabled() && settings.showPlayerButtons && Boolean(media);
     const count = engine.getVisibleSegments().length;
     const hasPoi = Boolean(engine.getPrimaryPoi());
-    const sig = `${enabled}|${count}|${drafts.length}|${pendingMarkStart !== null ? 1 : 0}|${hasPoi ? 1 : 0}|${settings.locale}|${controlsBar ? 1 : 0}`;
+    const fallbackSize = adapter.controlButtonSize ?? 32;
+    const metrics = controlsBar && adapter.getControlBarMetrics
+      ? adapter.getControlBarMetrics(controlsBar)
+      : {
+          buttonWidth: fallbackSize,
+          buttonHeight: fallbackSize,
+          alignSelf: 'center' as const,
+          iconSize: 19,
+          margin: '0 6px',
+        };
+    const sig = `${enabled}|${count}|${drafts.length}|${pendingMarkStart !== null ? 1 : 0}|${hasPoi ? 1 : 0}|${settings.locale}|${controlsBar ? 1 : 0}|${metrics.buttonWidth}x${metrics.buttonHeight}|${metrics.alignSelf}`;
     if (!force && sig === lastControlsSignature) {
       return;
     }
@@ -646,7 +656,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         draftCount: drafts.length,
         isMarking: pendingMarkStart !== null,
         hasPoi,
-        buttonSize: adapter.controlButtonSize ?? 32,
+        buttonWidth: metrics.buttonWidth,
+        buttonHeight: metrics.buttonHeight,
+        alignSelf: metrics.alignSelf,
+        iconSize: metrics.iconSize,
+        margin: metrics.margin,
         enabled,
         tooltips: {
           markStart: t.ctrlTooltipMarkStart,

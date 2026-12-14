@@ -1,5 +1,5 @@
 import type { MediaContext, SegmentCategory } from '../../core/types';
-import type { PlayableVideoElement, SiteAdapter } from '../adapter';
+import type { ControlBarMetrics, PlayableVideoElement, SiteAdapter } from '../adapter';
 
 /** Mirrors BILIBILI_CATEGORIES in bsb-mesh/src/sites.rs. */
 export const BILIBILI_CATEGORIES: readonly SegmentCategory[] = [
@@ -238,6 +238,33 @@ export class BilibiliAdapter implements SiteAdapter {
       doc.querySelector<HTMLElement>('.bpx-player-ctrl-bottom-right') ??
       doc.querySelector<HTMLElement>('.bilibili-player-video-control-bottom-right')
     );
+  }
+
+  getControlBarMetrics(controlsBar: HTMLElement): ControlBarMetrics {
+    // Bilibili's control-bottom-right top-aligns every `.bpx-player-ctrl-btn` to a box whose
+    // height matches computed `line-height` (22px in normal/wide mode, 32px in web/full screen).
+    const nativeBtn = controlsBar.querySelector<HTMLElement>(
+      '.bpx-player-ctrl-setting, .bpx-player-ctrl-full, .bpx-player-ctrl-btn',
+    );
+    let nativeIconHeight = 22;
+    if (nativeBtn) {
+      const cs = window.getComputedStyle(nativeBtn);
+      const lh = Number.parseFloat(cs.lineHeight);
+      const h = Number.parseFloat(cs.height);
+      if (Number.isFinite(lh) && lh >= 18 && lh <= 48) {
+        nativeIconHeight = Math.round(lh);
+      } else if (Number.isFinite(h) && h >= 18 && h <= 48) {
+        nativeIconHeight = Math.round(h);
+      }
+    }
+    const isLarge = nativeIconHeight >= 28;
+    return {
+      buttonHeight: nativeIconHeight,
+      buttonWidth: isLarge ? 36 : 28,
+      alignSelf: 'flex-start',
+      iconSize: isLarge ? 21 : 18,
+      margin: isLarge ? '0 8px 0 0' : '0 6px 0 0',
+    };
   }
 
   observeNavigation(onChange: () => void): () => void {
