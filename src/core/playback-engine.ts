@@ -49,7 +49,7 @@ export function evaluatePlaybackAtTime(
       continue;
     }
     const [start, end] = segment.segment;
-    if (currentTime < start || currentTime >= end - 0.15) {
+    if (currentTime < start || currentTime >= end - 0.04) {
       continue;
     }
     const behavior = behaviors[segment.category] ?? 'show_only';
@@ -264,6 +264,62 @@ export class PlaybackEngine {
   }
 
   /**
+   * Returns the earliest strictly-future timestamp (`> currentTime`) where `tick()`
+   * will need to perform an action (auto-skip, preview cut, mute start/end, or manual prompt).
+   * Used by the session scheduler to arm playback-rate-aware millisecond lookahead timers.
+   */
+  getNextActionBoundary(currentTime: number): number | null {
+    if (!Number.isFinite(currentTime)) return null;
+    let nearest: number | null = null;
+    const consider = (ts: number) => {
+      if (Number.isFinite(ts) && ts > currentTime && (nearest === null || ts < nearest)) {
+        nearest = ts;
+      }
+    };
+
+    if (this.previewRange && !this.previewRange.jumped) {
+      consider(this.previewRange.start);
+      return nearest;
+    }
+
+    for (const seg of this.getVisibleSegments()) {
+      if (seg.actionType !== 'skip' && seg.actionType !== 'mute') continue;
+      const behavior = this.behaviors[seg.category] ?? 'show_only';
+      if (behavior === 'ignore' || behavior === 'show_only') continue;
+
+      const [start, end] = seg.segment;
+      const isMute = seg.actionType === 'mute' || behavior === 'mute';
+
+      if (seg.actionType === 'skip' && behavior === 'auto_skip') {
+        if (!this.skippedUuids.has(seg.UUID) && !this.unskippedUuids.has(seg.UUID)) {
+          consider(start);
+        }
+        continue;
+      }
+
+      if (isMute) {
+        if (!this.manuallyUnmutedUuids.has(seg.UUID)) {
+          if (start > currentTime) {
+            consider(start);
+          } else if (currentTime >= start && end > currentTime) {
+            // Wake up cleanly right at mute end to restore user audio state.
+            consider(end);
+          }
+        }
+        continue;
+      }
+
+      if (seg.actionType === 'skip' && behavior === 'manual_skip') {
+        if (!this.dismissedPromptUuids.has(seg.UUID) && !this.skippedUuids.has(seg.UUID)) {
+          consider(start);
+        }
+      }
+    }
+
+    return nearest;
+  }
+
+  /**
    * Re-arms segments when the user rewinds clearly before a segment's start.
    */
   onSeek(newTime: number): void {
@@ -352,13 +408,13 @@ export class PlaybackEngine {
     // 0. Handle active draft transition preview before normal segment rules.
     if (this.previewRange) {
       const pr = this.previewRange;
-      if (!pr.jumped && currentTime >= pr.start && currentTime < pr.end - 0.1) {
+      if (!pr.jumped && currentTime >= pr.start && currentTime < pr.end - 0.04) {
         pr.jumped = true;
         this.previewRange = null;
         return {
           seekTo:
             options.videoDuration > 0
-              ? Math.min(pr.end, Math.max(0, options.videoDuration - 0.05))
+              ? Math.min(pr.end, Math.max(0, options.videoDuration - 0.02))
               : pr.end,
           manualPrompt: null,
           activeMute: null,
@@ -386,11 +442,11 @@ export class PlaybackEngine {
       if (this.skippedUuids.has(seg.UUID) || this.unskippedUuids.has(seg.UUID)) continue;
 
       const [start, end] = seg.segment;
-      if (currentTime >= start && currentTime < end - 0.15) {
+      if (currentTime >= start && currentTime < end - 0.04) {
         const chainedEnd = this.resolveChainedSkipEnd(end, visible);
         const safeTarget =
           options.videoDuration > 0
-            ? Math.min(chainedEnd, Math.max(0, options.videoDuration - 0.05))
+            ? Math.min(chainedEnd, Math.max(0, options.videoDuration - 0.02))
             : chainedEnd;
         this.skippedUuids.add(seg.UUID);
         this.lastAutoSkipped = seg;
@@ -415,7 +471,7 @@ export class PlaybackEngine {
       if (this.manuallyUnmutedUuids.has(seg.UUID)) continue;
 
       const [start, end] = seg.segment;
-      if (currentTime >= start && currentTime < end - 0.05) {
+      if (currentTime >= start && currentTime < end - 0.02) {
         matchedMute = seg;
         break;
       }
@@ -450,7 +506,7 @@ export class PlaybackEngine {
       if (this.dismissedPromptUuids.has(seg.UUID) || this.skippedUuids.has(seg.UUID)) continue;
 
       const [start, end] = seg.segment;
-      if (currentTime >= start && currentTime < end - 0.2) {
+      if (currentTime >= start && currentTime < end - 0.06) {
         manualPrompt = seg;
         break;
       }

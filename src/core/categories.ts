@@ -183,19 +183,19 @@ export function validateDraftSegment(
 
 export function formatTime(seconds: number, includeMillis = false): string {
   if (!Number.isFinite(seconds) || seconds < 0) {
-    return includeMillis ? '0:00.0' : '0:00';
+    return includeMillis ? '0:00.000' : '0:00';
   }
   const totalMillis = Math.round(seconds * 1000);
   const hours = Math.floor(totalMillis / 3_600_000);
   const mins = Math.floor((totalMillis % 3_600_000) / 60_000);
   const secs = Math.floor((totalMillis % 60_000) / 1000);
-  const tenths = Math.floor((totalMillis % 1000) / 100);
+  const millis = totalMillis % 1000;
 
   const base =
     hours > 0
       ? `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
       : `${mins}:${String(secs).padStart(2, '0')}`;
-  return includeMillis ? `${base}.${tenths}` : base;
+  return includeMillis ? `${base}.${String(millis).padStart(3, '0')}` : base;
 }
 
 export function parseTimeInput(raw: string): number | null {
@@ -203,7 +203,7 @@ export function parseTimeInput(raw: string): number | null {
   if (!trimmed) return null;
   if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
     const val = Number(trimmed);
-    return Number.isFinite(val) && val >= 0 ? val : null;
+    return Number.isFinite(val) && val >= 0 ? Math.round(val * 1000) / 1000 : null;
   }
   const parts = trimmed.split(':');
   if (parts.length < 2 || parts.length > 3) return null;
@@ -211,8 +211,8 @@ export function parseTimeInput(raw: string): number | null {
   if (nums.some((n) => !Number.isFinite(n) || n < 0)) return null;
   if (parts.length === 2) {
     const [m, s] = nums as [number, number];
-    return m * 60 + s;
+    return Math.round((m * 60 + s) * 1000) / 1000;
   }
   const [h, m, s] = nums as [number, number, number];
-  return h * 3600 + m * 60 + s;
+  return Math.round((h * 3600 + m * 60 + s) * 1000) / 1000;
 }

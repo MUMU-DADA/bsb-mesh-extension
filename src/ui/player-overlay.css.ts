@@ -447,17 +447,24 @@ export const PLAYER_OVERLAY_CSS = `
   gap: 6px;
   font-weight: 600;
   color: #f8fafc;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .seg-time {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
   color: #93c5fd;
   background: rgba(59, 130, 246, 0.16);
   padding: 2px 6px;
   border-radius: 4px;
   border: none;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .seg-time:hover {
@@ -494,10 +501,91 @@ export const PLAYER_OVERLAY_CSS = `
   font-size: 12px;
 }
 
+.input.time-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  letter-spacing: 0.2px;
+}
+
+.precision-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  font-size: 11px;
+}
+
+.precision-now {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.precision-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+
+.precision-fps-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.precision-step-hint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: rgba(148, 163, 184, 0.95);
+}
+
+.fps-select {
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.92);
+  color: #e2e8f0;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
 .time-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.frame-nudge-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.frame-btn {
+  padding: 4px 4px;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.frame-btn:hover {
+  background: rgba(56, 189, 248, 0.3);
+  color: #f0f9ff;
 }
 
 .nudge-row {

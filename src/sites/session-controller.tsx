@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { FrameRateDetector } from '../core/frame-timing';
 import { isEditableEventTarget, matchesKeybind } from '../core/keybinds';
 import { PlaybackEngine } from '../core/playback-engine';
 import type {
@@ -34,7 +35,11 @@ import {
   syncNetDurationBadge,
 } from '../ui/progress-overlay';
 import { mountShadowHost } from '../ui/shadow-host';
-import type { PlayableVideoElement, SiteAdapter } from './adapter';
+import type {
+  PlayableVideoElement,
+  SiteAdapter,
+  VideoFrameCallbackMetadataLike,
+} from './adapter';
 
 const OVERLAY_HOST_ID = 'bsb-mesh-overlay-host';
 const ALL_ACTIONS: ActionType[] = ['skip', 'mute', 'full', 'poi', 'chapter'];
@@ -45,7 +50,9 @@ const ALL_ACTIONS: ActionType[] = ['skip', 'mute', 'full', 'poi', 'chapter'];
  */
 export function startSiteSession(adapter: SiteAdapter): () => void {
   const engine = new PlaybackEngine();
+  const fpsDetector = new FrameRateDetector();
 
+  let disposed = false;
   let settings: ExtensionSettings = createDefaultSettings();
   let media: MediaContext | null = null;
   let loadGeneration = 0;
@@ -57,6 +64,12 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   let durationDisplayEl: HTMLElement | null = null;
   let controlsBar: HTMLElement | null = null;
   let shadowMount: HTMLDivElement | null = null;
+
+  let detectedFps: number | null = null;
+  let rVfcHandle: number | null = null;
+  let precisionTimerId: number | null = null;
+  let precisionTimerTarget: number | null = null;
+  let precisionTimerRate = 1;
 
   let lockedCategories: SegmentCategory[] = [];
   let sourceNodeName: string | undefined;
@@ -81,7 +94,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   let lastProgressSignature = '';
   let lastControlsSignature = '';
   let lastNetDurationSignature = '';
-  let lastLiveTimeSecond = -1;
+  let lastLiveTimeMs = -1;
 
   const isSiteEnabled = (): boolean =>
     settings.enabled && (settings.enabledSites[adapter.service] ?? true);
@@ -116,8 +129,87 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     if (!videoEl || !Number.isFinite(seconds)) return;
     const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
     const clamped =
-      duration > 0 ? Math.max(0, Math.min(duration - 0.05, seconds)) : Math.max(0, seconds);
+      duration > 0 ? Math.max(0, Math.min(duration - 0.02, seconds)) : Math.max(0, seconds);
     videoEl.currentTime = clamped;
+  };
+
+  /**
+   * Frame-accurate seek used when stepping/nudging segment boundaries in the editor.
+   * Pauses playback when requested so the user can visually inspect the exact target frame.
+   */
+  const stepSeekVideo = (seconds: number, pauseForInspect = false) => {
+    if (!videoEl || !Number.isFinite(seconds)) return;
+    if (pauseForInspect && !videoEl.paused && typeof videoEl.pause === 'function') {
+      videoEl.pause();
+    }
+    const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+    const clamped =
+      duration > 0 ? Math.max(0, Math.min(duration - 0.005, seconds)) : Math.max(0, seconds);
+    videoEl.currentTime = clamped;
+    engine.onSeek(clamped);
+    lastLiveTimeMs = Math.round(clamped * 1000);
+    renderOverlay();
+  };
+
+  const clearPrecisionTimer = () => {
+    if (precisionTimerId !== null) {
+      window.clearTimeout(precisionTimerId);
+      precisionTimerId = null;
+    }
+    precisionTimerTarget = null;
+  };
+
+  const armPrecisionTimer = (force = false) => {
+    if (
+      disposed ||
+      !media ||
+      !isSiteEnabled() ||
+      !videoEl ||
+      videoEl.paused ||
+      !Number.isFinite(videoEl.currentTime) ||
+      adapter.isAdPlaying(document)
+    ) {
+      clearPrecisionTimer();
+      return;
+    }
+
+    const nextBoundary = engine.getNextActionBoundary(videoEl.currentTime);
+    if (nextBoundary === null) {
+      clearPrecisionTimer();
+      return;
+    }
+
+    const rate =
+      typeof videoEl.playbackRate === 'number' &&
+      Number.isFinite(videoEl.playbackRate) &&
+      videoEl.playbackRate > 0
+        ? videoEl.playbackRate
+        : 1;
+
+    const delayMs = ((nextBoundary - videoEl.currentTime) / rate) * 1000;
+    if (delayMs <= 0 || delayMs > 2_500) {
+      clearPrecisionTimer();
+      return;
+    }
+
+    if (
+      !force &&
+      precisionTimerId !== null &&
+      precisionTimerTarget === nextBoundary &&
+      Math.abs(precisionTimerRate - rate) < 0.01
+    ) {
+      return;
+    }
+
+    clearPrecisionTimer();
+    precisionTimerTarget = nextBoundary;
+    precisionTimerRate = rate;
+    // Schedule 2ms past the target boundary so currentTime >= start immediately on wakeup.
+    precisionTimerId = window.setTimeout(() => {
+      precisionTimerId = null;
+      precisionTimerTarget = null;
+      evaluatePlayback();
+    }, Math.max(1, Math.ceil(delayMs) + 2));
   };
 
   const handleUndoSkip = (uuid: string) => {
@@ -164,9 +256,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   const handlePreviewTransition = (start: number, end: number) => {
     const leadIn = engine.armPreviewTransition(start, end);
     seekVideo(leadIn);
-    if (videoEl && videoEl.paused && 'play' in videoEl && typeof videoEl.play === 'function') {
-      void (videoEl as unknown as HTMLVideoElement).play().catch(() => undefined);
+    if (videoEl && videoEl.paused && typeof videoEl.play === 'function') {
+      void Promise.resolve(videoEl.play()).catch(() => undefined);
     }
+    armPrecisionTimer(true);
     const t = getMessages(settings.locale);
     setTransientToast({ kind: 'info', message: t.previewingNotice }, 2_500);
   };
@@ -188,6 +281,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       syncProgressBar(true);
       syncControls(true);
       syncNetDuration(true);
+      armPrecisionTimer(true);
       renderOverlay();
     }
 
@@ -212,6 +306,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     syncProgressBar(true);
     syncControls(true);
     syncNetDuration(true);
+    armPrecisionTimer(true);
     renderOverlay();
   };
 
@@ -345,6 +440,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         siteCategories={adapter.defaultCategories}
         videoDuration={duration}
         currentTime={currentTime}
+        detectedFps={detectedFps}
         netDuration={engine.computeNetDuration(duration)}
         segments={visible}
         hiddenSegmentCount={hiddenCount}
@@ -381,6 +477,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         onManualSkip={handleManualSkip}
         onUnmute={handleUnmute}
         onSeekTo={seekVideo}
+        onStepSeekTo={stepSeekVideo}
         onPreviewTransition={handlePreviewTransition}
         onVote={handleVote}
         onRestoreHidden={handleRestoreHidden}
@@ -566,15 +663,82 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     );
   };
 
+  const stopVideoFrameLoop = (target: PlayableVideoElement | null) => {
+    if (
+      rVfcHandle !== null &&
+      target &&
+      typeof target.cancelVideoFrameCallback === 'function'
+    ) {
+      target.cancelVideoFrameCallback(rVfcHandle);
+    }
+    rVfcHandle = null;
+  };
+
+  const startVideoFrameLoop = (target: PlayableVideoElement | null) => {
+    if (
+      disposed ||
+      !target ||
+      typeof target.requestVideoFrameCallback !== 'function'
+    ) {
+      return;
+    }
+
+    const onVideoFrame = (_now: number, meta: VideoFrameCallbackMetadataLike) => {
+      rVfcHandle = null;
+      if (disposed || videoEl !== target) return;
+
+      const rate =
+        typeof target.playbackRate === 'number' && Number.isFinite(target.playbackRate)
+          ? target.playbackRate
+          : 1;
+      const measured = fpsDetector.observe(meta.mediaTime, rate);
+      if (measured !== null && measured !== detectedFps) {
+        detectedFps = measured;
+        if (drawerOpen) {
+          renderOverlay();
+        }
+      }
+
+      if (media && isSiteEnabled()) {
+        evaluatePlayback();
+      }
+
+      if (!disposed && videoEl === target && typeof target.requestVideoFrameCallback === 'function') {
+        rVfcHandle = target.requestVideoFrameCallback(onVideoFrame);
+      }
+    };
+
+    rVfcHandle = target.requestVideoFrameCallback(onVideoFrame);
+  };
+
   const onVideoSeeked = () => {
     if (videoEl && Number.isFinite(videoEl.currentTime)) {
       engine.onSeek(videoEl.currentTime);
+      armPrecisionTimer(true);
+      if (drawerOpen || pendingMarkStart !== null) {
+        lastLiveTimeMs = Math.round(videoEl.currentTime * 1000);
+        renderOverlay();
+      }
+    }
+  };
+
+  const onVideoPlayOrRate = () => {
+    armPrecisionTimer(true);
+  };
+
+  const onVideoPause = () => {
+    clearPrecisionTimer();
+    if (videoEl && Number.isFinite(videoEl.currentTime) && (drawerOpen || pendingMarkStart !== null)) {
+      lastLiveTimeMs = Math.round(videoEl.currentTime * 1000);
+      renderOverlay();
     }
   };
 
   const onVideoMetadata = () => {
+    fpsDetector.reset();
     syncProgressBar(true);
     syncNetDuration(true);
+    armPrecisionTimer(true);
     if (drawerOpen) {
       renderOverlay();
     }
@@ -584,17 +748,28 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     const nextVideo = adapter.findVideoElement(document);
     if (nextVideo === videoEl) return;
     if (videoEl) {
+      stopVideoFrameLoop(videoEl);
+      clearPrecisionTimer();
       videoEl.removeEventListener('seeked', onVideoSeeked);
+      videoEl.removeEventListener('play', onVideoPlayOrRate);
+      videoEl.removeEventListener('ratechange', onVideoPlayOrRate);
+      videoEl.removeEventListener('pause', onVideoPause);
       videoEl.removeEventListener('loadedmetadata', onVideoMetadata);
       videoEl.removeEventListener('durationchange', onVideoMetadata);
     }
     videoEl = nextVideo;
+    fpsDetector.reset();
     if (videoEl) {
       videoEl.addEventListener('seeked', onVideoSeeked);
+      videoEl.addEventListener('play', onVideoPlayOrRate);
+      videoEl.addEventListener('ratechange', onVideoPlayOrRate);
+      videoEl.addEventListener('pause', onVideoPause);
       videoEl.addEventListener('loadedmetadata', onVideoMetadata);
       videoEl.addEventListener('durationchange', onVideoMetadata);
+      startVideoFrameLoop(videoEl);
       syncProgressBar(true);
       syncNetDuration(true);
+      armPrecisionTimer(true);
     }
   };
 
@@ -607,6 +782,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       syncProgressBar(true);
       syncControls(true);
       syncNetDuration(true);
+      armPrecisionTimer(true);
       renderOverlay();
       return;
     }
@@ -639,6 +815,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       syncProgressBar(true);
       syncControls(true);
       syncNetDuration(true);
+      armPrecisionTimer(true);
       renderOverlay();
     } catch {
       // Extension context may be reloading during development.
@@ -664,6 +841,9 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         pendingMarkStart = null;
         hoverTooltip = null;
         drawerOpen = false;
+        detectedFps = null;
+        fpsDetector.reset();
+        clearPrecisionTimer();
         clearToast();
         engine.setSegments([], settings.categoryBehaviors);
         syncProgressBar(true);
@@ -687,6 +867,9 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     prefillStart = null;
     prefillEnd = null;
     activeChapter = null;
+    detectedFps = null;
+    fpsDetector.reset();
+    clearPrecisionTimer();
     clearToast();
     engine.setSegments([], settings.categoryBehaviors);
     syncProgressBar(true);
@@ -701,6 +884,81 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
 
     await loadSegmentsForCurrentMedia(false);
+  };
+
+  /**
+   * Core frame-accurate playback evaluation. Invoked on every decoded video frame
+   * (via requestVideoFrameCallback), on exact lookahead timer boundaries, and on
+   * the 100ms housekeeping tick as fallback for custom elements (`<bwp-video>`).
+   */
+  const evaluatePlayback = (): boolean => {
+    if (!media || !isSiteEnabled() || !videoEl || !Number.isFinite(videoEl.currentTime)) {
+      return false;
+    }
+
+    const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+    const isAd = adapter.isAdPlaying(document);
+    const result = engine.tick(videoEl.currentTime, {
+      isAdPlaying: isAd,
+      currentlyMuted: Boolean(videoEl.muted),
+      videoDuration: duration,
+    });
+
+    if (result.seekTo !== undefined) {
+      seekVideo(result.seekTo);
+    }
+
+    if (result.autoSkipped) {
+      const saved = Math.max(0, result.autoSkipped.segment[1] - result.autoSkipped.segment[0]);
+      void browser.runtime.sendMessage({
+        type: 'RECORD_LOCAL_SKIP',
+        savedSeconds: saved,
+        uuid: result.autoSkipped.UUID,
+      });
+      setTransientToast(
+        { kind: 'auto_skipped', segment: result.autoSkipped },
+        settings.noticeDurationMs,
+      );
+      armPrecisionTimer(true);
+      return true;
+    }
+
+    if (result.desiredMuted !== undefined) {
+      videoEl.muted = result.desiredMuted;
+    }
+
+    let rendered = false;
+
+    if (result.activeMute) {
+      if (toast?.kind !== 'muted' || toast.segment?.UUID !== result.activeMute.UUID) {
+        setTransientToast({ kind: 'muted', segment: result.activeMute });
+        rendered = true;
+      }
+    } else if (toast?.kind === 'muted') {
+      clearToast();
+      renderOverlay();
+      rendered = true;
+    }
+
+    if (result.manualPrompt && !result.activeMute) {
+      if (toast?.kind !== 'manual_prompt' || toast.segment?.UUID !== result.manualPrompt.UUID) {
+        setTransientToast({ kind: 'manual_prompt', segment: result.manualPrompt });
+        rendered = true;
+      }
+    } else if (toast?.kind === 'manual_prompt') {
+      clearToast();
+      renderOverlay();
+      rendered = true;
+    }
+
+    if (result.activeChapter?.UUID !== activeChapter?.UUID) {
+      activeChapter = result.activeChapter;
+      renderOverlay();
+      rendered = true;
+    }
+
+    armPrecisionTimer(Boolean(result.seekTo !== undefined || result.previewJumped));
+    return rendered;
   };
 
   const tick = () => {
@@ -736,70 +994,17 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       return;
     }
 
-    const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
-    const isAd = adapter.isAdPlaying(document);
-    const result = engine.tick(videoEl.currentTime, {
-      isAdPlaying: isAd,
-      currentlyMuted: Boolean(videoEl.muted),
-      videoDuration: duration,
-    });
-
-    if (result.seekTo !== undefined) {
-      seekVideo(result.seekTo);
-    }
-
-    if (result.autoSkipped) {
-      const saved = Math.max(0, result.autoSkipped.segment[1] - result.autoSkipped.segment[0]);
-      void browser.runtime.sendMessage({
-        type: 'RECORD_LOCAL_SKIP',
-        savedSeconds: saved,
-        uuid: result.autoSkipped.UUID,
-      });
-      setTransientToast(
-        { kind: 'auto_skipped', segment: result.autoSkipped },
-        settings.noticeDurationMs,
-      );
-      return;
-    }
-
-    if (result.desiredMuted !== undefined) {
-      videoEl.muted = result.desiredMuted;
-    }
-
-    if (result.activeMute) {
-      if (toast?.kind !== 'muted' || toast.segment?.UUID !== result.activeMute.UUID) {
-        setTransientToast({ kind: 'muted', segment: result.activeMute });
-        return;
-      }
-    } else if (toast?.kind === 'muted') {
-      clearToast();
-      needsOverlayRender = true;
-    }
-
-    if (result.manualPrompt && !result.activeMute) {
-      if (toast?.kind !== 'manual_prompt' || toast.segment?.UUID !== result.manualPrompt.UUID) {
-        setTransientToast({ kind: 'manual_prompt', segment: result.manualPrompt });
-        return;
-      }
-    } else if (toast?.kind === 'manual_prompt') {
-      clearToast();
-      needsOverlayRender = true;
-    }
-
-    if (result.activeChapter?.UUID !== activeChapter?.UUID) {
-      activeChapter = result.activeChapter;
-      needsOverlayRender = true;
-    }
+    const playbackRendered = evaluatePlayback();
 
     if (drawerOpen || pendingMarkStart !== null) {
-      const curSec = Math.floor(videoEl.currentTime);
-      if (curSec !== lastLiveTimeSecond) {
-        lastLiveTimeSecond = curSec;
+      const curMs = Math.round(videoEl.currentTime * 1000);
+      if (curMs !== lastLiveTimeMs) {
+        lastLiveTimeMs = curMs;
         needsOverlayRender = true;
       }
     }
 
-    if (needsOverlayRender) {
+    if (needsOverlayRender && !playbackRendered) {
       renderOverlay();
     }
   };
@@ -869,6 +1074,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     syncProgressBar(true);
     syncControls(true);
     syncNetDuration(true);
+    armPrecisionTimer(true);
     renderOverlay();
   };
 
@@ -893,13 +1099,19 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   browser.storage.onChanged.addListener(onStorageChanged);
 
   return () => {
+    disposed = true;
     stopNavigation();
     window.clearInterval(tickTimer);
+    clearPrecisionTimer();
     clearToast();
     window.removeEventListener('keydown', onKeyDown, true);
     browser.storage.onChanged.removeListener(onStorageChanged);
     if (videoEl) {
+      stopVideoFrameLoop(videoEl);
       videoEl.removeEventListener('seeked', onVideoSeeked);
+      videoEl.removeEventListener('play', onVideoPlayOrRate);
+      videoEl.removeEventListener('ratechange', onVideoPlayOrRate);
+      videoEl.removeEventListener('pause', onVideoPause);
       videoEl.removeEventListener('loadedmetadata', onVideoMetadata);
       videoEl.removeEventListener('durationchange', onVideoMetadata);
     }

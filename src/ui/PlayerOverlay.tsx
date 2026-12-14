@@ -6,6 +6,13 @@ import {
   parseTimeInput,
   validateDraftSegment,
 } from '../core/categories';
+import {
+  DEFAULT_VIDEO_FPS,
+  formatFrameDurationMs,
+  MANUAL_FPS_PRESETS,
+  stepByFrames,
+  type ManualFpsOption,
+} from '../core/frame-timing';
 import type { NetDurationSummary } from '../core/playback-engine';
 import type {
   ActionType,
@@ -39,6 +46,7 @@ export interface PlayerOverlayProps {
   siteCategories: readonly SegmentCategory[];
   videoDuration: number;
   currentTime: number;
+  detectedFps: number | null;
   netDuration: NetDurationSummary;
   segments: readonly SkipSegment[];
   hiddenSegmentCount: number;
@@ -64,6 +72,7 @@ export interface PlayerOverlayProps {
   onManualSkip: (uuid: string) => void;
   onUnmute: () => void;
   onSeekTo: (seconds: number) => void;
+  onStepSeekTo: (seconds: number, pauseForInspect?: boolean) => void;
   onPreviewTransition: (start: number, end: number) => void;
   onVote: (
     uuid: string,
@@ -87,8 +96,9 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
   const [tab, setTab] = useState<'segments' | 'submit'>(props.initialTab);
   const [actionType, setActionType] = useState<ActionType>('skip');
   const [category, setCategory] = useState<SegmentCategory>('sponsor');
-  const [startText, setStartText] = useState('0:00.0');
-  const [endText, setEndText] = useState('0:00.0');
+  const [startText, setStartText] = useState('0:00.000');
+  const [endText, setEndText] = useState('0:00.000');
+  const [fpsChoice, setFpsChoice] = useState<ManualFpsOption>('auto');
   const [description, setDescription] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -138,8 +148,8 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
   const handleActionChange = (nextAction: ActionType) => {
     setActionType(nextAction);
     if (nextAction === 'full') {
-      setStartText('0:00.0');
-      setEndText('0:00.0');
+      setStartText('0:00.000');
+      setEndText('0:00.000');
     } else if (nextAction === 'poi') {
       const cur = formatTime(props.currentTime, true);
       setStartText(cur);
@@ -157,23 +167,42 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
     } else if (preset === 'full_sponsor') {
       setActionType('full');
       setCategory('sponsor');
-      setStartText('0:00.0');
-      setEndText('0:00.0');
+      setStartText('0:00.000');
+      setEndText('0:00.000');
     } else {
       setActionType('full');
       setCategory('aigc_overall');
-      setStartText('0:00.0');
-      setEndText('0:00.0');
+      setStartText('0:00.000');
+      setEndText('0:00.000');
     }
     setFeedback(null);
   };
 
+  const effectiveFps =
+    fpsChoice === 'auto' ? (props.detectedFps ?? DEFAULT_VIDEO_FPS) : fpsChoice;
+
+  const nudgeFrame = (which: 'start' | 'end', deltaFrames: number) => {
+    const current = parseTimeInput(which === 'start' ? startText : endText) ?? props.currentTime;
+    const step = stepByFrames(current, deltaFrames, effectiveFps, props.videoDuration);
+    const formatted = formatTime(step.displayTimeSec, true);
+    if (actionType === 'poi') {
+      setStartText(formatted);
+      setEndText(formatted);
+    } else if (which === 'start') {
+      setStartText(formatted);
+    } else {
+      setEndText(formatted);
+    }
+    props.onStepSeekTo(step.seekTimeSec, true);
+  };
+
   const nudgeTime = (which: 'start' | 'end', delta: number) => {
     const current = parseTimeInput(which === 'start' ? startText : endText) ?? props.currentTime;
-    const clamped = Math.max(
+    const rawNext = Math.max(
       0,
       props.videoDuration > 0 ? Math.min(props.videoDuration, current + delta) : current + delta,
     );
+    const clamped = Math.round(rawNext * 1000) / 1000;
     const formatted = formatTime(clamped, true);
     if (actionType === 'poi') {
       setStartText(formatted);
@@ -182,6 +211,20 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
       setStartText(formatted);
     } else {
       setEndText(formatted);
+    }
+    props.onStepSeekTo(clamped, true);
+  };
+
+  const handleTimeInputKeyDown = (which: 'start' | 'end', event: KeyboardEvent) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const dir = event.key === 'ArrowUp' ? 1 : -1;
+    if (event.altKey) {
+      nudgeTime(which, dir * 0.5);
+    } else if (event.shiftKey) {
+      nudgeTime(which, dir * 0.1);
+    } else {
+      nudgeFrame(which, dir);
     }
   };
 
@@ -334,8 +377,8 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                 </strong>
                 <span class="hover-time">
                   {seg.actionType === 'poi'
-                    ? formatTime(seg.segment[0])
-                    : `${formatTime(seg.segment[0])}-${formatTime(seg.segment[1])} (${lenSec.toFixed(1)}s)`}
+                    ? formatTime(seg.segment[0], true)
+                    : `${formatTime(seg.segment[0], true)}-${formatTime(seg.segment[1], true)} (${lenSec.toFixed(2)}s)`}
                 </span>
               </div>
             );
@@ -408,12 +451,12 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                 </div>
                 {props.toast.segment && (
                   <div class="toast-sub">
-                    {formatTime(props.toast.segment.segment[0])} →{' '}
-                    {formatTime(props.toast.segment.segment[1])} (
+                    {formatTime(props.toast.segment.segment[0], true)} →{' '}
+                    {formatTime(props.toast.segment.segment[1], true)} (
                     {Math.max(
                       0,
                       props.toast.segment.segment[1] - props.toast.segment.segment[0],
-                    ).toFixed(1)}
+                    ).toFixed(2)}
                     s)
                   </div>
                 )}
@@ -613,8 +656,8 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                               {seg.actionType === 'full'
                                 ? 'FULL'
                                 : seg.actionType === 'poi'
-                                  ? formatTime(seg.segment[0])
-                                  : `${formatTime(seg.segment[0])} - ${formatTime(seg.segment[1])}`}
+                                  ? formatTime(seg.segment[0], true)
+                                  : `${formatTime(seg.segment[0], true)} - ${formatTime(seg.segment[1], true)}`}
                             </button>
                             {seg.actionType !== 'full' && seg.actionType !== 'poi' && (
                               <button
@@ -634,7 +677,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                         <div class="seg-row">
                           <span class="drawer-meta">
                             {seg.actionType}
-                            {lenSec > 0 ? ` · ${lenSec.toFixed(1)}s` : ''} · votes {seg.votes}
+                            {lenSec > 0 ? ` · ${lenSec.toFixed(2)}s` : ''} · votes {seg.votes}
                             {seg.locked ? ' · 🔒' : ''}
                           </span>
                           <div style={{ display: 'flex', gap: '4px' }}>
@@ -770,131 +813,207 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                 </div>
 
                 {actionType !== 'full' && (
-                  <div class="time-grid">
-                    <div class="field">
-                      <label>
-                        <span>{t.startLabel}</span>
-                        <button
-                          type="button"
-                          class="icon-btn"
-                          title="Seek to start"
-                          onClick={() => {
-                            const s = parseTimeInput(startText);
-                            if (s !== null) props.onSeekTo(s);
+                  <>
+                    <div class="precision-bar">
+                      <span class="precision-now">
+                        <span class="drawer-meta">{t.currentFrameLabel}</span>
+                        <span class="precision-time">{formatTime(props.currentTime, true)}</span>
+                      </span>
+                      <span class="precision-fps-group">
+                        <span class="precision-step-hint">
+                          {formatFrameDurationMs(effectiveFps)}
+                        </span>
+                        <select
+                          class="fps-select"
+                          value={String(fpsChoice)}
+                          onChange={(e) => {
+                            const val = (e.target as HTMLSelectElement).value;
+                            setFpsChoice(
+                              val === 'auto'
+                                ? 'auto'
+                                : (Number(val) as (typeof MANUAL_FPS_PRESETS)[number]),
+                            );
                           }}
                         >
-                          ↦
-                        </button>
-                      </label>
-                      <input
-                        class="input"
-                        value={startText}
-                        onInput={(e) => setStartText((e.target as HTMLInputElement).value)}
-                      />
-                      <button
-                        type="button"
-                        class="btn secondary"
-                        onClick={() => {
-                          const cur = formatTime(props.currentTime, true);
-                          setStartText(cur);
-                          if (actionType === 'poi') setEndText(cur);
-                        }}
-                      >
-                        {t.markStart} ({formatTime(props.currentTime)})
-                      </button>
-                      <div class="nudge-row">
-                        <button
-                          type="button"
-                          class="nudge-btn"
-                          onClick={() => nudgeTime('start', -0.5)}
-                        >
-                          -0.5s
-                        </button>
-                        <button
-                          type="button"
-                          class="nudge-btn"
-                          onClick={() => nudgeTime('start', -0.1)}
-                        >
-                          -0.1s
-                        </button>
-                        <button
-                          type="button"
-                          class="nudge-btn"
-                          onClick={() => nudgeTime('start', 0.1)}
-                        >
-                          +0.1s
-                        </button>
-                        <button
-                          type="button"
-                          class="nudge-btn"
-                          onClick={() => nudgeTime('start', 0.5)}
-                        >
-                          +0.5s
-                        </button>
-                      </div>
+                          <option value="auto">
+                            {t.frameRateAutoOption(
+                              props.detectedFps ?? DEFAULT_VIDEO_FPS,
+                              props.detectedFps !== null,
+                            )}
+                          </option>
+                          {MANUAL_FPS_PRESETS.map((fps) => (
+                            <option key={fps} value={String(fps)}>
+                              {fps} fps
+                            </option>
+                          ))}
+                        </select>
+                      </span>
                     </div>
 
-                    {actionType !== 'poi' && (
+                    <div class="time-grid">
                       <div class="field">
                         <label>
-                          <span>{t.endLabel}</span>
+                          <span>{t.startLabel}</span>
                           <button
                             type="button"
                             class="icon-btn"
-                            title="Seek to end"
+                            title={t.seekToBoundaryTooltip}
                             onClick={() => {
-                              const e = parseTimeInput(endText);
-                              if (e !== null) props.onSeekTo(e);
+                              const s = parseTimeInput(startText);
+                              if (s !== null) props.onStepSeekTo(s, true);
                             }}
                           >
                             ↦
                           </button>
                         </label>
                         <input
-                          class="input"
-                          value={endText}
-                          onInput={(e) => setEndText((e.target as HTMLInputElement).value)}
+                          class="input time-input"
+                          value={startText}
+                          onInput={(e) => setStartText((e.target as HTMLInputElement).value)}
+                          onKeyDown={(e) => handleTimeInputKeyDown('start', e)}
                         />
                         <button
                           type="button"
                           class="btn secondary"
-                          onClick={() => setEndText(formatTime(props.currentTime, true))}
+                          onClick={() => {
+                            const cur = formatTime(props.currentTime, true);
+                            setStartText(cur);
+                            if (actionType === 'poi') setEndText(cur);
+                          }}
                         >
-                          {t.markEnd} ({formatTime(props.currentTime)})
+                          {t.markStart}
                         </button>
+                        <div class="frame-nudge-row">
+                          <button
+                            type="button"
+                            class="frame-btn"
+                            title={t.frameStepTooltip}
+                            onClick={() => nudgeFrame('start', -1)}
+                          >
+                            {t.frameStepPrevBtn}
+                          </button>
+                          <button
+                            type="button"
+                            class="frame-btn"
+                            title={t.frameStepTooltip}
+                            onClick={() => nudgeFrame('start', 1)}
+                          >
+                            {t.frameStepNextBtn}
+                          </button>
+                        </div>
                         <div class="nudge-row">
                           <button
                             type="button"
                             class="nudge-btn"
-                            onClick={() => nudgeTime('end', -0.5)}
+                            onClick={() => nudgeTime('start', -0.5)}
                           >
                             -0.5s
                           </button>
                           <button
                             type="button"
                             class="nudge-btn"
-                            onClick={() => nudgeTime('end', -0.1)}
+                            onClick={() => nudgeTime('start', -0.1)}
                           >
                             -0.1s
                           </button>
                           <button
                             type="button"
                             class="nudge-btn"
-                            onClick={() => nudgeTime('end', 0.1)}
+                            onClick={() => nudgeTime('start', 0.1)}
                           >
                             +0.1s
                           </button>
                           <button
                             type="button"
                             class="nudge-btn"
-                            onClick={() => nudgeTime('end', 0.5)}
+                            onClick={() => nudgeTime('start', 0.5)}
                           >
                             +0.5s
                           </button>
                         </div>
                       </div>
-                    )}
-                  </div>
+
+                      {actionType !== 'poi' && (
+                        <div class="field">
+                          <label>
+                            <span>{t.endLabel}</span>
+                            <button
+                              type="button"
+                              class="icon-btn"
+                              title={t.seekToBoundaryTooltip}
+                              onClick={() => {
+                                const e = parseTimeInput(endText);
+                                if (e !== null) props.onStepSeekTo(e, true);
+                              }}
+                            >
+                              ↦
+                            </button>
+                          </label>
+                          <input
+                            class="input time-input"
+                            value={endText}
+                            onInput={(e) => setEndText((e.target as HTMLInputElement).value)}
+                            onKeyDown={(e) => handleTimeInputKeyDown('end', e)}
+                          />
+                          <button
+                            type="button"
+                            class="btn secondary"
+                            onClick={() => setEndText(formatTime(props.currentTime, true))}
+                          >
+                            {t.markEnd}
+                          </button>
+                          <div class="frame-nudge-row">
+                            <button
+                              type="button"
+                              class="frame-btn"
+                              title={t.frameStepTooltip}
+                              onClick={() => nudgeFrame('end', -1)}
+                            >
+                              {t.frameStepPrevBtn}
+                            </button>
+                            <button
+                              type="button"
+                              class="frame-btn"
+                              title={t.frameStepTooltip}
+                              onClick={() => nudgeFrame('end', 1)}
+                            >
+                              {t.frameStepNextBtn}
+                            </button>
+                          </div>
+                          <div class="nudge-row">
+                            <button
+                              type="button"
+                              class="nudge-btn"
+                              onClick={() => nudgeTime('end', -0.5)}
+                            >
+                              -0.5s
+                            </button>
+                            <button
+                              type="button"
+                              class="nudge-btn"
+                              onClick={() => nudgeTime('end', -0.1)}
+                            >
+                              -0.1s
+                            </button>
+                            <button
+                              type="button"
+                              class="nudge-btn"
+                              onClick={() => nudgeTime('end', 0.1)}
+                            >
+                              +0.1s
+                            </button>
+                            <button
+                              type="button"
+                              class="nudge-btn"
+                              onClick={() => nudgeTime('end', 0.5)}
+                            >
+                              +0.5s
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
 
                 <div class="field">

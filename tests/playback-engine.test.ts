@@ -156,10 +156,44 @@ describe('PlaybackEngine state machine', () => {
     // Preview transition arms lead-in at start - 2s and simulates jump at start -> end
     const leadIn = engine.armPreviewTransition(50, 65);
     expect(leadIn).toBe(48);
+    expect(engine.getNextActionBoundary(48)).toBe(50);
     const beforeCut = engine.tick(49, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
     expect(beforeCut.seekTo).toBeUndefined();
     const atCut = engine.tick(50.1, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
     expect(atCut.seekTo).toBe(65);
     expect(atCut.previewJumped).toBe(true);
+  });
+
+  it('computes exact upcoming lookahead boundaries and tight 40ms skip accuracy', () => {
+    const engine = new PlaybackEngine();
+    engine.setSegments(
+      [
+        seg({ UUID: 's1', segment: [10.123, 10.423], category: 'sponsor' }),
+        seg({ UUID: 'm1', segment: [20.5, 25.25], category: 'jumpscare', actionType: 'mute' }),
+        seg({ UUID: 'p1', segment: [40.0, 45.0], category: 'intro', actionType: 'skip' }),
+      ],
+      { sponsor: 'auto_skip', jumpscare: 'mute', intro: 'manual_skip' },
+    );
+
+    expect(engine.getNextActionBoundary(5.0)).toBe(10.123);
+
+    // Even near the tail (within 60ms of end) auto-skip still triggers cleanly (40ms guard)
+    const lateHit = engine.tick(10.36, {
+      isAdPlaying: false,
+      currentlyMuted: false,
+      videoDuration: 100,
+    });
+    expect(lateHit.seekTo).toBe(10.423);
+
+    // Next boundary advances to mute start
+    expect(engine.getNextActionBoundary(10.423)).toBe(20.5);
+
+    // While inside mute segment, next boundary is mute end (for frame-accurate unmute)
+    engine.tick(21.0, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
+    expect(engine.getNextActionBoundary(21.0)).toBe(25.25);
+
+    // After mute ends, next boundary is manual prompt start
+    expect(engine.getNextActionBoundary(26.0)).toBe(40.0);
+    expect(engine.getNextActionBoundary(50.0)).toBeNull();
   });
 });

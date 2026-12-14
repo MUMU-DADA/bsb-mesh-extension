@@ -58,6 +58,12 @@ export interface MessageCatalog {
   noSegmentsFound: string;
   markStart: string;
   markEnd: string;
+  frameStepPrevBtn: string;
+  frameStepNextBtn: string;
+  frameStepTooltip: string;
+  frameRateAutoOption: (fps: number, detected: boolean) => string;
+  currentFrameLabel: string;
+  seekToBoundaryTooltip: string;
   addDraft: string;
   submitAll: string;
   submitting: string;
@@ -180,6 +186,12 @@ const ZH_CN: MessageCatalog = {
   noSegmentsFound: '当前视频暂无社区标注片段',
   markStart: '设为起点',
   markEnd: '设为终点',
+  frameStepPrevBtn: '◀ -1帧',
+  frameStepNextBtn: '+1帧 ▶',
+  frameStepTooltip: '按单帧微调并暂停定位画面（输入框内按 ↑/↓ 键也可单帧步进）',
+  frameRateAutoOption: (fps, detected) => (detected ? `自动 (${fps} fps)` : `自动 (~${fps} fps)`),
+  currentFrameLabel: '当前帧',
+  seekToBoundaryTooltip: '暂停并定位画面到此时间点',
   addDraft: '加入待提交列表',
   submitAll: '提交至 Mesh 主网',
   submitting: '本地后量子签名 + PoW 广播中…',
@@ -344,6 +356,12 @@ const EN: MessageCatalog = {
   noSegmentsFound: 'No community segments for this video yet',
   markStart: 'Set Start',
   markEnd: 'Set End',
+  frameStepPrevBtn: '◀ -1f',
+  frameStepNextBtn: '+1f ▶',
+  frameStepTooltip: 'Step by 1 frame and seek video (↑/↓ keys also step inside inputs)',
+  frameRateAutoOption: (fps, detected) => (detected ? `Auto (${fps} fps)` : `Auto (~${fps} fps)`),
+  currentFrameLabel: 'Now',
+  seekToBoundaryTooltip: 'Pause and seek video to this timestamp',
   addDraft: 'Add to Queue',
   submitAll: 'Submit to bsb-mesh',
   submitting: 'Local PQ signing + PoW broadcast…',

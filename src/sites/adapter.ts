@@ -1,5 +1,14 @@
 import type { MediaContext, SegmentCategory, ServiceName } from '../core/types';
 
+export interface VideoFrameCallbackMetadataLike {
+  presentationTime: number;
+  expectedDisplayTime: number;
+  width: number;
+  height: number;
+  mediaTime: number;
+  presentedFrames: number;
+}
+
 /**
  * Unified playable media handle (supports standard HTMLVideoElement as well as
  * Bilibili's custom `<bwp-video>` WASM video element).
@@ -9,6 +18,13 @@ export interface PlayableVideoElement extends HTMLElement {
   duration: number;
   muted: boolean;
   paused: boolean;
+  playbackRate?: number;
+  play?: () => Promise<void> | void;
+  pause?: () => void;
+  requestVideoFrameCallback?: (
+    callback: (now: number, metadata: VideoFrameCallbackMetadataLike) => void,
+  ) => number;
+  cancelVideoFrameCallback?: (handle: number) => void;
 }
 
 /**
