@@ -40,11 +40,11 @@ npm run zip:firefox
 ### Load in Firefox (`about:debugging`)
 1. Run `npm run build:firefox`.
 2. Open `about:debugging#/runtime/this-firefox` in Firefox.
-3. Click **Load Temporary Add-on...** and select `.output/firefox-mv3/manifest.json`.
+3. Click **Load Temporary Add-on...** and select `dist/firefox-mv3/manifest.json`.
 
 ### Load in Chrome / Edge
 1. Run `npm run build`.
-2. Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, and click **Load unpacked** → select `.output/chrome-mv3`.
+2. Open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, and click **Load unpacked** → select `dist/chrome-mv3`.
 
 ## Architecture
 
