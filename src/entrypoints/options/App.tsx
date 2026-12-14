@@ -1,17 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import { CATEGORY_METAS } from '../../core/categories';
-import { generateUserId } from '../../core/hash';
 import { MAINNET_PROFILE } from '../../core/networks';
-import type {
-  CategoryBehavior,
-  ConsensusCheckResult,
-  UserInfoResponse,
-} from '../../core/types';
+import type { CategoryBehavior, ConsensusCheckResult } from '../../core/types';
 import { getMessages } from '../../i18n';
 import type {
   BasicActionResponse,
   MeshStatusResponse,
-  UserInfoResultResponse,
+  NativeIdentityResponse,
 } from '../../messaging/protocol';
 import {
   createDefaultSettings,
@@ -34,19 +29,20 @@ export function OptionsApp() {
   const [settings, setSettings] = useState<ExtensionSettings>(createDefaultSettings());
   const [meshStatus, setMeshStatus] = useState<MeshStatusResponse | null>(null);
   const [consensus, setConsensus] = useState<ConsensusCheckResult | null>(null);
-  const [userInfo, setUserInfo] = useState<UserInfoResponse | null>(null);
+  const [identity, setIdentity] = useState<NativeIdentityResponse | null>(null);
   const [customNodeInput, setCustomNodeInput] = useState('');
-  const [showUserId, setShowUserId] = useState(false);
-  const [userIdDraft, setUserIdDraft] = useState('');
-  const [usernameDraft, setUsernameDraft] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [showSeed, setShowSeed] = useState(false);
+  const [seedDraft, setSeedDraft] = useState('');
+  const [displayNameDraft, setDisplayNameDraft] = useState('');
+  const [updatingName, setUpdatingName] = useState(false);
+  const [copiedField, setCopiedField] = useState<'keyId' | 'seed' | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
   const t = getMessages(settings.locale);
 
   const notify = (text: string, ok = true) => {
     setToast({ ok, text });
-    window.setTimeout(() => setToast(null), 3_000);
+    window.setTimeout(() => setToast(null), 3_500);
   };
 
   const loadAll = async () => {
@@ -54,26 +50,18 @@ export function OptionsApp() {
       browser.runtime.sendMessage({ type: 'GET_SETTINGS' }) as Promise<ExtensionSettings>,
       browser.runtime.sendMessage({ type: 'GET_MESH_STATUS' }) as Promise<MeshStatusResponse>,
     ]);
-    if (s) {
-      setSettings(s);
-      setUserIdDraft(s.userId ?? '');
-    }
+    if (s) setSettings(s);
     if (st) setMeshStatus(st);
   };
 
-  const loadUserInfo = async () => {
+  const loadNativeIdentity = async () => {
     const res = (await browser.runtime.sendMessage({
-      type: 'GET_USER_INFO',
-    })) as UserInfoResultResponse;
-    if (res.userId) {
-      setUserIdDraft(res.userId);
-      setSettings((prev) => ({ ...prev, userId: res.userId }));
-    }
-    if (res.ok && res.info) {
-      setUserInfo(res.info);
-      if (res.info.userName) {
-        setUsernameDraft(res.info.userName);
-      }
+      type: 'GET_NATIVE_IDENTITY',
+    })) as NativeIdentityResponse;
+    setIdentity(res);
+    setSeedDraft(res.masterSeedHex);
+    if (res.info?.userName) {
+      setDisplayNameDraft(res.info.userName);
     }
   };
 
@@ -83,7 +71,7 @@ export function OptionsApp() {
 
   useEffect(() => {
     if (tab === 'identity') {
-      void loadUserInfo();
+      void loadNativeIdentity();
     }
   }, [tab]);
 
@@ -126,27 +114,65 @@ export function OptionsApp() {
     await loadAll();
   };
 
-  const handleSaveUserId = async () => {
-    const trimmed = userIdDraft.trim();
-    if (trimmed.length < 8 || trimmed.length > 256) {
-      notify('userID must be 8..256 characters', false);
-      return;
-    }
-    await savePatch({ userId: trimmed });
-    await loadUserInfo();
+  const copyText = (field: 'keyId' | 'seed', value: string) => {
+    void navigator.clipboard.writeText(value);
+    setCopiedField(field);
+    window.setTimeout(() => setCopiedField(null), 1_500);
   };
 
-  const handleUpdateUsername = async () => {
-    if (!usernameDraft.trim()) return;
+  const handleImportSeed = async () => {
     const res = (await browser.runtime.sendMessage({
-      type: 'SET_USERNAME',
-      username: usernameDraft.trim(),
+      type: 'IMPORT_MASTER_SEED',
+      masterSeedHex: seedDraft,
     })) as BasicActionResponse;
     if (res.ok) {
       notify(t.savedToast);
-      await loadUserInfo();
+      await loadNativeIdentity();
+      await loadAll();
     } else {
-      notify(res.error ?? 'Failed to update username', false);
+      notify(res.error ?? 'Invalid master seed', false);
+    }
+  };
+
+  const handleRotateSeed = async () => {
+    const res = (await browser.runtime.sendMessage({
+      type: 'ROTATE_MASTER_SEED',
+    })) as BasicActionResponse;
+    if (res.ok) {
+      notify(t.savedToast);
+      await loadNativeIdentity();
+      await loadAll();
+    }
+  };
+
+  const handleDownloadKeyFile = () => {
+    if (!identity?.masterSeedHex) return;
+    // Matches bsb-mesh secret key file format (Line 1: 64 lowercase hex seed; Suite 1 default).
+    const blob = new Blob([`${identity.masterSeedHex}\n`], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `bsb-mesh-author-${identity.keyId.slice(0, 12)}.key`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleUpdateDisplayName = async () => {
+    if (!displayNameDraft.trim()) return;
+    setUpdatingName(true);
+    try {
+      const res = (await browser.runtime.sendMessage({
+        type: 'SET_DISPLAY_NAME',
+        displayName: displayNameDraft.trim(),
+      })) as BasicActionResponse;
+      if (res.ok) {
+        notify(t.savedToast);
+        await loadNativeIdentity();
+      } else {
+        notify(res.error ?? 'Failed to broadcast display profile', false);
+      }
+    } finally {
+      setUpdatingName(false);
     }
   };
 
@@ -166,6 +192,9 @@ export function OptionsApp() {
       const parsed = JSON.parse(await file.text()) as Partial<ExtensionSettings>;
       await savePatch(parsed);
       await loadAll();
+      if (tab === 'identity') {
+        await loadNativeIdentity();
+      }
     } catch {
       notify('Invalid JSON file', false);
     }
@@ -185,7 +214,7 @@ export function OptionsApp() {
         <div>
           <h1>{t.optionsTitle}</h1>
           <p class="muted">
-            {MAINNET_PROFILE.name} · rules v{MAINNET_PROFILE.rulesVersion}
+            {MAINNET_PROFILE.name} · rules v{MAINNET_PROFILE.rulesVersion} · Suite-1 Ed25519 + ML-DSA-44
           </p>
         </div>
         {toast && <div class={`toast-pill ${toast.ok ? 'ok' : 'err'}`}>{toast.text}</div>}
@@ -420,11 +449,7 @@ export function OptionsApp() {
             <button type="button" onClick={() => void handleAddNode()}>
               {t.addNodeBtn}
             </button>
-            <button
-              type="button"
-              class="secondary"
-              onClick={() => void handleVerifyConsensus()}
-            >
+            <button type="button" class="secondary" onClick={() => void handleVerifyConsensus()}>
               {t.verifyConsensus}
             </button>
           </div>
@@ -447,9 +472,11 @@ export function OptionsApp() {
                   <div>
                     <div class="cat-title">
                       <strong>{node.nodeName || node.url}</strong>
-                      <span class="site-badge">{node.isAnchor ? t.anchorRole : t.communityRole}</span>
                       <span class="site-badge">
-                        {node.readOnly ? t.readOnlyTag : t.writableTag}
+                        {node.isAnchor ? t.anchorRole : t.communityRole}
+                      </span>
+                      <span class="site-badge">
+                        PoW {node.submitPowBits}/{node.votePowBits}
                       </span>
                       {node.rttMs !== null && <span class="site-badge">{node.rttMs} ms</span>}
                     </div>
@@ -488,77 +515,105 @@ export function OptionsApp() {
 
       {tab === 'identity' && (
         <section class="panel">
-          <h3>{t.userIdLabel}</h3>
-          <p class="muted">{t.userIdHint}</p>
+          <div class="info-box">
+            <div class="cat-title">
+              <strong>{t.suiteLabel}</strong>
+              <span class="site-badge">Suite 0x01 · Ed25519 + ML-DSA-44 (FIPS 204)</span>
+            </div>
+            <p class="muted">{t.masterSeedHint}</p>
+          </div>
+
+          <h3>{t.keyIdLabel}</h3>
           <div class="inline-form">
-            {showUserId ? (
+            <input type="text" readOnly value={identity?.keyId ?? ''} />
+            <button
+              type="button"
+              class="secondary"
+              disabled={!identity?.keyId}
+              onClick={() => identity && copyText('keyId', identity.keyId)}
+            >
+              {copiedField === 'keyId' ? t.copiedBtn : t.copyBtn}
+            </button>
+          </div>
+
+          <h3>{t.masterSeedLabel}</h3>
+          <div class="inline-form">
+            {showSeed ? (
               <input
                 type="text"
-                value={userIdDraft}
-                onInput={(e) => setUserIdDraft((e.target as HTMLInputElement).value)}
+                value={seedDraft}
+                onInput={(e) => setSeedDraft((e.target as HTMLInputElement).value)}
               />
             ) : (
               <input
                 type="password"
-                value={userIdDraft}
-                onInput={(e) => setUserIdDraft((e.target as HTMLInputElement).value)}
+                value={seedDraft}
+                onInput={(e) => setSeedDraft((e.target as HTMLInputElement).value)}
               />
             )}
-            <button type="button" class="secondary" onClick={() => setShowUserId((v) => !v)}>
-              {showUserId ? t.hideBtn : t.revealBtn}
+            <button type="button" class="secondary" onClick={() => setShowSeed((v) => !v)}>
+              {showSeed ? t.hideBtn : t.revealBtn}
             </button>
             <button
               type="button"
               class="secondary"
-              onClick={() => {
-                void navigator.clipboard.writeText(userIdDraft);
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1_500);
-              }}
+              onClick={() => copyText('seed', seedDraft)}
             >
-              {copied ? t.copiedBtn : t.copyBtn}
+              {copiedField === 'seed' ? t.copiedBtn : t.copyBtn}
             </button>
-            <button
-              type="button"
-              class="secondary"
-              onClick={() => setUserIdDraft(generateUserId())}
-            >
-              {t.regenerateBtn}
-            </button>
-            <button type="button" onClick={() => void handleSaveUserId()}>
-              {t.saveBtn}
+            <button type="button" onClick={() => void handleImportSeed()}>
+              {t.importSeedBtn}
             </button>
           </div>
+
+          <div class="row-actions">
+            <button type="button" class="secondary" onClick={handleDownloadKeyFile}>
+              {t.downloadKeyBtn}
+            </button>
+            <button type="button" class="danger" onClick={() => void handleRotateSeed()}>
+              {t.rotateKeyBtn}
+            </button>
+          </div>
+
+          <div class="consensus-box err">{t.keyIsolationWarning}</div>
 
           <hr />
           <h3>{t.usernameLabel}</h3>
+          <p class="muted">
+            {t.usernameHint} (rev {identity?.displayProfileRev ?? 0})
+          </p>
           <div class="inline-form">
             <input
               type="text"
-              value={usernameDraft}
-              onInput={(e) => setUsernameDraft((e.target as HTMLInputElement).value)}
+              value={displayNameDraft}
+              maxLength={64}
+              onInput={(e) => setDisplayNameDraft((e.target as HTMLInputElement).value)}
             />
-            <button type="button" onClick={() => void handleUpdateUsername()}>
-              {t.setUsernameBtn}
+            <button
+              type="button"
+              disabled={updatingName}
+              onClick={() => void handleUpdateDisplayName()}
+            >
+              {updatingName ? '...' : t.setUsernameBtn}
             </button>
           </div>
 
-          {userInfo && (
+          {identity?.info && (
             <>
               <hr />
               <h3>{t.userStatsTitle}</h3>
               <div class="stats-row">
                 <div class="stat-card">
                   <span class="muted">{t.userSubmissionsLabel}</span>
-                  <strong>{userInfo.segmentCount ?? 0}</strong>
+                  <strong>{identity.info.segmentCount ?? 0}</strong>
                 </div>
                 <div class="stat-card">
                   <span class="muted">{t.userViewsLabel}</span>
-                  <strong>{userInfo.viewCount ?? 0}</strong>
+                  <strong>{identity.info.viewCount ?? 0}</strong>
                 </div>
                 <div class="stat-card">
                   <span class="muted">{t.userMinutesSavedLabel}</span>
-                  <strong>{(userInfo.minutesSaved ?? 0).toFixed(1)}</strong>
+                  <strong>{(identity.info.minutesSaved ?? 0).toFixed(1)}</strong>
                 </div>
               </div>
             </>

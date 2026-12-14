@@ -15,9 +15,9 @@ function makeNode(overrides: Partial<MeshNodeRecord>): MeshNodeRecord {
     networkId: MAINNET_PROFILE.networkId,
     established: true,
     isAnchor: false,
-    readOnly: false,
-    bridgeCountsInFull: false,
     enabledServices: ['Bilibili', 'YouTube'],
+    submitPowBits: 18,
+    votePowBits: 14,
     lagEvents: 0,
     rttMs: 50,
     consecutiveFailures: 0,
@@ -37,25 +37,25 @@ describe('mesh node router & consensus verification', () => {
     expect(normalizeNodeUrl('http://127.0.0.1:8080/', true)).toBe('http://127.0.0.1:8080');
   });
 
-  it('filters by service, network_id, cooldown and splits read/write routing', () => {
-    const fastReadOnlyCommunity = makeNode({
-      url: 'https://fast-ro.example.com',
+  it('filters by service, network_id, cooldown and prefers non-surging nodes for native writes', () => {
+    const fastBiliOnly = makeNode({
+      url: 'https://fast-bili.example.com',
       rttMs: 12,
-      readOnly: true,
+      submitPowBits: 22, // under surge uplift
       enabledServices: ['Bilibili'],
     });
-    const slowAnchor = makeNode({
+    const calmAnchor = makeNode({
       url: 'https://anchor.example.com',
       rttMs: 80,
       isAnchor: true,
-      bridgeCountsInFull: true,
+      submitPowBits: 18,
       enabledServices: ['Bilibili', 'YouTube'],
     });
-    const communityWritable = makeNode({
-      url: 'https://comm-rw.example.com',
+    const calmCommunity = makeNode({
+      url: 'https://comm.example.com',
       rttMs: 25,
       isAnchor: false,
-      bridgeCountsInFull: false,
+      submitPowBits: 18,
       enabledServices: ['Bilibili', 'YouTube'],
     });
     const wrongNetwork = makeNode({
@@ -64,8 +64,9 @@ describe('mesh node router & consensus verification', () => {
       networkId: '0000',
     });
 
-    const nodes = [fastReadOnlyCommunity, slowAnchor, communityWritable, wrongNetwork];
+    const nodes = [fastBiliOnly, calmAnchor, calmCommunity, wrongNetwork];
 
+    // Read on Bilibili picks fastest healthy node regardless of surge PoW
     const biliReads = rankNodesForRequest(nodes, {
       service: 'Bilibili',
       intent: 'read',
@@ -73,11 +74,12 @@ describe('mesh node router & consensus verification', () => {
       now: 2000,
     });
     expect(biliReads.map((n) => n.url)).toEqual([
-      'https://fast-ro.example.com',
-      'https://comm-rw.example.com',
+      'https://fast-bili.example.com',
+      'https://comm.example.com',
       'https://anchor.example.com',
     ]);
 
+    // Read on YouTube skips Bilibili-only node
     const ytReads = rankNodesForRequest(nodes, {
       service: 'YouTube',
       intent: 'read',
@@ -85,10 +87,11 @@ describe('mesh node router & consensus verification', () => {
       now: 2000,
     });
     expect(ytReads.map((n) => n.url)).toEqual([
-      'https://comm-rw.example.com',
+      'https://comm.example.com',
       'https://anchor.example.com',
     ]);
 
+    // Native write prefers nodes without surge PoW uplift, then lowest RTT
     const writes = rankNodesForRequest(nodes, {
       service: 'Bilibili',
       intent: 'write',
@@ -96,8 +99,9 @@ describe('mesh node router & consensus verification', () => {
       now: 2000,
     });
     expect(writes.map((n) => n.url)).toEqual([
+      'https://comm.example.com',
       'https://anchor.example.com',
-      'https://comm-rw.example.com',
+      'https://fast-bili.example.com',
     ]);
   });
 

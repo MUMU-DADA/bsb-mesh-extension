@@ -1,6 +1,6 @@
 /**
  * Core protocol and domain types aligned with bsb-mesh server contracts
- * (see bsb-mesh: src/sites.rs, src/api/bsb.rs, src/api/telemetry.rs).
+ * (see bsb-mesh: src/sites.rs, src/api/bsb.rs, src/api/fed.rs, src/api/telemetry.rs).
  */
 
 export const BUILTIN_SERVICES = ['Bilibili', 'YouTube'] as const;
@@ -115,6 +115,11 @@ export interface FedNetworkSnapshot {
     global_root_xor: string;
     site_roots_xor: Record<string, string>;
   };
+  security?: {
+    adaptive_pow_active: boolean;
+    effective_submit_pow_bits: number;
+    effective_vote_pow_bits: number;
+  };
   peers: {
     total: number;
     healthy: number;
@@ -150,9 +155,9 @@ export interface MeshNodeRecord {
   genesisHash?: string;
   established: boolean;
   isAnchor: boolean;
-  readOnly: boolean;
-  bridgeCountsInFull: boolean;
   enabledServices: ServiceName[];
+  submitPowBits: number;
+  votePowBits: number;
   siteRootsXor?: Record<string, string>;
   globalRootXor?: string;
   lagEvents: number;

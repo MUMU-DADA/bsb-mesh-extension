@@ -1,3 +1,4 @@
+import { DEFAULT_SUBMIT_POW_BITS, DEFAULT_VOTE_POW_BITS } from '../core/crypto';
 import type {
   ConsensusCheckResult,
   ConsensusNodeSample,
@@ -53,9 +54,9 @@ export function createSeedNodeRecord(
     source,
     established: true,
     isAnchor: source === 'seed',
-    readOnly: false,
-    bridgeCountsInFull: source === 'seed',
     enabledServices: [],
+    submitPowBits: DEFAULT_SUBMIT_POW_BITS,
+    votePowBits: DEFAULT_VOTE_POW_BITS,
     lagEvents: 0,
     rttMs: null,
     consecutiveFailures: 0,
@@ -88,9 +89,9 @@ export function applyProbeSnapshot(
     genesisHash: snapshot.self_node.genesis_hash,
     established: snapshot.trust.established,
     isAnchor: capabilities?.isAnchor ?? snapshot.trust.self_is_anchor,
-    readOnly: capabilities?.readOnly ?? false,
-    bridgeCountsInFull: snapshot.trust.bridge_counts_in_full,
     enabledServices: capabilities?.enabledServices ?? snapshot.self_node.enabled_services,
+    submitPowBits: snapshot.security?.effective_submit_pow_bits ?? DEFAULT_SUBMIT_POW_BITS,
+    votePowBits: snapshot.security?.effective_vote_pow_bits ?? DEFAULT_VOTE_POW_BITS,
     siteRootsXor: snapshot.reconcile?.site_roots_xor,
     globalRootXor: snapshot.reconcile?.global_root_xor,
     lagEvents: 0,
@@ -102,11 +103,11 @@ export function applyProbeSnapshot(
 }
 
 /**
- * Selects ordered candidate nodes for a given site and read/write intent:
- * - Filters out nodes in circuit-breaker cooldown or with mismatched network_id.
- * - Filters by service support (when known) and writeability (`readOnly=false` for writes).
- * - For writes, prefers anchor bridges (`bridgeCountsInFull=true`) so community votes count in full.
- * - Orders remaining candidates by established -> lagEvents -> consecutiveFailures -> RTT.
+ * Selects ordered candidate nodes for a given site and read/write intent.
+ *
+ * Because all writes are native post-quantum `SignedEvent`s sent to `/fed/v1/events`,
+ * ANY healthy established node hosting the site can ingest them (no dependency on legacy bridges).
+ * For writes, nodes with lower effective PoW (non-surging) and lower latency are preferred.
  */
 export function rankNodesForRequest(
   nodes: readonly MeshNodeRecord[],
@@ -132,9 +133,6 @@ export function rankNodesForRequest(
     if (node.enabledServices.length > 0 && !node.enabledServices.includes(options.service)) {
       return false;
     }
-    if (options.intent === 'write' && node.readOnly) {
-      return false;
-    }
     return true;
   });
 
@@ -142,11 +140,11 @@ export function rankNodesForRequest(
     if (a.established !== b.established) {
       return a.established ? -1 : 1;
     }
-    if (options.intent === 'write' && a.bridgeCountsInFull !== b.bridgeCountsInFull) {
-      return a.bridgeCountsInFull ? -1 : 1;
-    }
     if (a.consecutiveFailures !== b.consecutiveFailures) {
       return a.consecutiveFailures - b.consecutiveFailures;
+    }
+    if (options.intent === 'write' && a.submitPowBits !== b.submitPowBits) {
+      return a.submitPowBits - b.submitPowBits;
     }
     if (a.lagEvents !== b.lagEvents) {
       return a.lagEvents - b.lagEvents;
@@ -216,9 +214,7 @@ export function evaluateRootConsensus(
   for (let i = 1; i < samples.length; i += 1) {
     const sample = samples[i]!;
     if (sample.globalRootXor !== baseline.globalRootXor) {
-      mismatches.push(
-        `global_root_xor mismatch: ${baseline.nodeName} vs ${sample.nodeName}`,
-      );
+      mismatches.push(`global_root_xor mismatch: ${baseline.nodeName} vs ${sample.nodeName}`);
     }
     for (const [site, root] of Object.entries(sample.siteRootsXor)) {
       const baseRoot = baseline.siteRootsXor[site];

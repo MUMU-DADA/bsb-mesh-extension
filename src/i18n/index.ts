@@ -68,17 +68,23 @@ export interface MessageCatalog {
   addCustomNodePlaceholder: string;
   addNodeBtn: string;
   removeBtn: string;
-  userIdLabel: string;
-  userIdHint: string;
+  keyIdLabel: string;
+  masterSeedLabel: string;
+  masterSeedHint: string;
+  keyIsolationWarning: string;
+  suiteLabel: string;
+  downloadKeyBtn: string;
+  importSeedBtn: string;
+  rotateKeyBtn: string;
+  saveBtn: string;
+  savedToast: string;
+  usernameLabel: string;
+  usernameHint: string;
+  setUsernameBtn: string;
   revealBtn: string;
   hideBtn: string;
   copyBtn: string;
   copiedBtn: string;
-  regenerateBtn: string;
-  saveBtn: string;
-  savedToast: string;
-  usernameLabel: string;
-  setUsernameBtn: string;
   exportConfigBtn: string;
   importConfigBtn: string;
   resetDefaultsBtn: string;
@@ -130,9 +136,9 @@ const ZH_CN: MessageCatalog = {
   markEnd: '设为终点',
   addDraft: '加入待提交列表',
   submitAll: '提交至 Mesh 主网',
-  submitting: '正在提交（节点 PoW 签名中）…',
-  submitSuccess: (count) => `成功提交 ${count} 条片段并已广播`,
-  voteRecorded: '投票已记录',
+  submitting: '本地后量子签名 + PoW 广播中…',
+  submitSuccess: (count) => `已原生双签并广播 ${count} 条片段至主网`,
+  voteRecorded: '原生签名投票已广播',
   actionTypeLabel: '动作类型',
   categoryLabel: '分类',
   startLabel: '起点',
@@ -157,17 +163,25 @@ const ZH_CN: MessageCatalog = {
   addCustomNodePlaceholder: 'https://your-node.example.com 或 http://127.0.0.1:8080',
   addNodeBtn: '添加节点',
   removeBtn: '移除',
-  userIdLabel: '匿名用户 ID (userID)',
-  userIdHint: '兼容 SponsorBlock / BilibiliSponsorBlock 的本地私有 ID，可用于继承历史贡献与投票权。',
+  keyIdLabel: '公开原生身份 key_id（64 位十六进制）',
+  masterSeedLabel: '本地主种子 master_seed（私钥永不出浏览器）',
+  masterSeedHint:
+    '采用主网原生 Suite-1 混合后量子密码（Ed25519 + ML-DSA-44）。所有片段提交、投票与昵称修改均在本地完成 PoW 与双签名，直发 /fed/v1/events。',
+  keyIsolationWarning:
+    '安全警告：切勿将测试网密钥、节点密钥或创世密钥导入日常扩展；也不要把本扩展的主种子用于其他网络。',
+  suiteLabel: '签名套件',
+  downloadKeyBtn: '导出 .key 备份',
+  importSeedBtn: '导入种子',
+  rotateKeyBtn: '生成新密钥',
   revealBtn: '显示',
   hideBtn: '隐藏',
   copyBtn: '复制',
   copiedBtn: '已复制',
-  regenerateBtn: '随机生成',
   saveBtn: '保存',
-  savedToast: '设置已保存',
-  usernameLabel: '公开显示昵称',
-  setUsernameBtn: '更新昵称',
+  savedToast: '已保存',
+  usernameLabel: '自签名公开昵称（SignedDisplayProfile）',
+  usernameHint: '由本机混合密钥自签名并经 /fed/v1/profiles 全网联邦同步。',
+  setUsernameBtn: '签名并广播昵称',
   exportConfigBtn: '导出配置 JSON',
   importConfigBtn: '导入配置 JSON',
   resetDefaultsBtn: '恢复默认设置',
@@ -259,9 +273,9 @@ const EN: MessageCatalog = {
   markEnd: 'Set End',
   addDraft: 'Add to Queue',
   submitAll: 'Submit to bsb-mesh',
-  submitting: 'Submitting (mining bridge PoW)…',
-  submitSuccess: (count) => `Submitted ${count} segment(s) to mesh`,
-  voteRecorded: 'Vote recorded',
+  submitting: 'Local PQ signing + PoW broadcast…',
+  submitSuccess: (count) => `Signed & broadcast ${count} native segment(s)`,
+  voteRecorded: 'Native signed vote broadcast',
   actionTypeLabel: 'Action',
   categoryLabel: 'Category',
   startLabel: 'Start',
@@ -286,17 +300,25 @@ const EN: MessageCatalog = {
   addCustomNodePlaceholder: 'https://your-node.example.com or http://127.0.0.1:8080',
   addNodeBtn: 'Add Node',
   removeBtn: 'Remove',
-  userIdLabel: 'Anonymous User ID (userID)',
-  userIdHint: 'Compatible with SponsorBlock / BilibiliSponsorBlock private userID.',
+  keyIdLabel: 'Public Native Identity key_id (64-hex)',
+  masterSeedLabel: 'Local Master Seed (private key never leaves browser)',
+  masterSeedHint:
+    'Uses bsb-mesh native Suite-1 post-quantum hybrid cryptography (Ed25519 + ML-DSA-44). All submissions, votes, and display names are mined and signed locally for /fed/v1/events.',
+  keyIsolationWarning:
+    'Security notice: never reuse testnet, node, bridge, or genesis keys inside this browser extension.',
+  suiteLabel: 'Signature Suite',
+  downloadKeyBtn: 'Export .key',
+  importSeedBtn: 'Import Seed',
+  rotateKeyBtn: 'Generate New Key',
   revealBtn: 'Reveal',
   hideBtn: 'Hide',
   copyBtn: 'Copy',
   copiedBtn: 'Copied',
-  regenerateBtn: 'Generate New',
   saveBtn: 'Save',
-  savedToast: 'Settings saved',
-  usernameLabel: 'Public Display Name',
-  setUsernameBtn: 'Update Name',
+  savedToast: 'Saved',
+  usernameLabel: 'Self-Signed Display Name (SignedDisplayProfile)',
+  usernameHint: 'Signed locally by your hybrid key and synced via /fed/v1/profiles.',
+  setUsernameBtn: 'Sign & Broadcast Name',
   exportConfigBtn: 'Export JSON',
   importConfigBtn: 'Import JSON',
   resetDefaultsBtn: 'Reset Defaults',

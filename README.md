@@ -1,18 +1,21 @@
 # bsb-mesh-extension
 
-Clean-room, decentralized multi-site browser extension for **[bsb-mesh](https://github.com/MUMU-DADA/bsb-mesh)** — supporting **Bilibili**, **YouTube**, and future video sites via a pluggable `SiteAdapter` architecture.
+Clean-room, native post-quantum multi-site browser extension for **[bsb-mesh](https://github.com/MUMU-DADA/bsb-mesh)** — supporting **Bilibili**, **YouTube**, and future video sites via a pluggable `SiteAdapter` architecture.
 
 ## Highlights
 
-- **True Decentralized Mesh Client**: Built-in `bsb-mesh-mainnet` profile (`network_id` pinned), automatic peer discovery (`/fed/v1/network` + `/api/capabilities`), site-aware read/write routing (reads use fastest edge-cached healthy nodes; writes prefer `bridge_counts_in_full` anchor bridges), exponential failover, and multi-node root hash (`site_roots_xor` / `global_root_xor`) consensus verification.
+- **Native Suite-1 Post-Quantum Identity (`Ed25519 + ML-DSA-44`)**:
+  - Local 32-byte master seed (`64-hex`, compatible with `bsb-mesh keygen` secret key format) **never leaves the browser**.
+  - All segment submissions (`segment.submit`), votes (`segment.vote`), and display names (`SignedDisplayProfile v=1`) are JCS-canonicalized, PoW-mined, and hybrid-signed locally, then broadcast directly to `/fed/v1/events` and `/fed/v1/profiles` — zero dependency on legacy unsigned bridges.
+  - Byte-for-byte verified against `bsb-mesh/docs/vectors/hybrid_test_vectors.json`.
+- **Decentralized Mesh Routing**:
+  - Built-in `bsb-mesh-mainnet` profile (`network_id` pinned), automatic peer discovery (`/fed/v1/network` + `/api/capabilities`), site-aware routing, surge-PoW awareness, exponential failover, and multi-node root hash (`global_root_xor` / `site_roots_xor`) consensus verification.
 - **Privacy & Edge-Cache Friendly**: Canonicalized 4-hex SHA-256 hash-prefix queries (`/api/skipSegments/{prefix}`) with local `cid` filtering for multi-part Bilibili videos.
 - **Full Playback & Co-Creation Workflow**:
-  - Auto-skip (with adjacent segment chaining), manual skip prompt, auto-mute (with original mute-state restoration), undo skip, rewind re-arming, highlight (POI) jumps, chapters, and full-video / Bilibili AIGC badges.
-  - Platform pre-roll ad isolation (pauses skipping & hides segment bar during YouTube ads).
-  - Style-isolated Shadow DOM overlays, colored progress bar bands, player control bar buttons, in-player segment inspector, voting (`👍`/`👎`), and multi-segment timestamp editor with 0.1s/0.5s nudging and locked-category detection.
-  - Full bilingual (`简体中文` / `English`) Popup & Options pages with `userID` import/export (compatible with SponsorBlock / BilibiliSponsorBlock), custom nodes, node pinning, and configurable shortcuts.
-- **Extensible Multi-Site Architecture**: Core engine, router, and Shadow DOM UI have zero site-specific code.
-- **Minimal Permissions**: Only `storage` and `alarms` (no `<all_urls>`), targeting Chrome, Edge, and Firefox (MV3).
+  - Auto-skip (with adjacent chaining), manual prompt, auto-mute (with mute-state restoration), undo skip, rewind re-arming, POI highlights, chapters, and full-video / Bilibili AIGC badges.
+  - Platform pre-roll ad isolation (pauses skipping & hides progress bar bands during YouTube ads).
+  - Style-isolated Shadow DOM overlays, colored progress bar bands, player control bar buttons, in-player segment list, native signed voting, and timestamp submission drawer.
+- **Extensible Multi-Site Architecture & Minimal Permissions**: Only `storage` and `alarms` (no `<all_urls>`), targeting Chrome, Edge, and Firefox (MV3).
 
 ## Development & Loading
 
@@ -20,12 +23,12 @@ Clean-room, decentralized multi-site browser extension for **[bsb-mesh](https://
 # Install dependencies
 npm install
 
-# Typecheck & offline unit tests
+# Typecheck & offline unit tests (includes Suite-1 official vector check)
 npm run typecheck
 npm test
 
-# Optional live protocol E2E tests (read-only mainnet consensus + local testnet write round-trip)
-BSB_E2E_MAINNET=1 BSB_E2E_TESTNET_URL=http://127.0.0.1:19876 npm test
+# Optional live protocol E2E tests (mainnet consensus + native PQ write round-trip)
+BSB_E2E_MAINNET=1 BSB_E2E_TESTNET_URL=http://127.0.0.1:19877 npm test
 
 # Dev mode with isolated browser profile & hot reload
 npm run dev:firefox
@@ -48,7 +51,7 @@ npm run zip:firefox
 
 ## Architecture
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layered design, mesh routing rules, and guide for adding new video site adapters.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the layered design, native PQ signing flow, and guide for adding new video site adapters.
 
 ## License
 

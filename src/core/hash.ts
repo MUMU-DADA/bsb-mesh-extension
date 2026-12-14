@@ -77,18 +77,3 @@ export function filterSegmentsByCid(
   }
   return segments.filter((seg) => !seg.cid || seg.cid === cid || seg.actionType === 'full');
 }
-
-/**
- * Generates a high-entropy 36-character anonymous userID compatible with
- * SponsorBlock / BilibiliSponsorBlock / bsb-mesh (`8..=256` characters).
- */
-export function generateUserId(): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  const bytes = new Uint8Array(36);
-  crypto.getRandomValues(bytes);
-  let id = '';
-  for (const b of bytes) {
-    id += alphabet[b % alphabet.length];
-  }
-  return id;
-}

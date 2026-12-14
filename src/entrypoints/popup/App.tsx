@@ -135,6 +135,14 @@ export function App() {
           <span class="label">{t.networkLabel}</span>
           <code class="value">{status?.networkName ?? settings.activeNetwork.name}</code>
         </div>
+        {status?.keyId && (
+          <div class="row">
+            <span class="label">PQ key_id</span>
+            <code class="value" title={status.keyId}>
+              {status.keyId.slice(0, 10)}…{status.keyId.slice(-8)}
+            </code>
+          </div>
+        )}
         <div class="row">
           <span class="label">{t.nodesLabel}</span>
           <span class="badge-ok">
@@ -173,9 +181,7 @@ export function App() {
                     <span class={`status-dot ${online ? 'on' : 'off'}`} />
                     <strong>{node.nodeName || new URL(node.url).hostname}</strong>
                     <span class="tag">{node.isAnchor ? t.anchorRole : t.communityRole}</span>
-                    <span class={`tag ${node.readOnly ? 'ro' : 'rw'}`}>
-                      {node.readOnly ? t.readOnlyTag : t.writableTag}
-                    </span>
+                    <span class="tag rw">PoW {node.submitPowBits}</span>
                   </div>
                   <button
                     type="button"

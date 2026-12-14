@@ -47,7 +47,7 @@ export interface PlayerOverlayProps {
   onManualSkip: (uuid: string) => void;
   onUnmute: () => void;
   onSeekTo: (seconds: number) => void;
-  onVote: (uuid: string, voteType: 0 | 1 | 20) => Promise<{ ok: boolean; error?: string }>;
+  onVote: (uuid: string, voteType: 'up' | 'down' | 'undo') => Promise<{ ok: boolean; error?: string }>;
   onRefreshSegments: () => void;
   onCloseDrawer: () => void;
   onAddDraft: (draft: DraftSegment) => void;
@@ -146,7 +146,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
     setFeedback(null);
   };
 
-  const handleVoteClick = async (uuid: string, voteType: 0 | 1) => {
+  const handleVoteClick = async (uuid: string, voteType: 'up' | 'down') => {
     const res = await props.onVote(uuid, voteType);
     setFeedback({
       ok: res.ok,
@@ -185,7 +185,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                   type="button"
                   class="icon-btn"
                   title="Upvote"
-                  onClick={() => void handleVoteClick(label.UUID, 1)}
+                  onClick={() => void handleVoteClick(label.UUID, 'up')}
                 >
                   ▲ {label.votes}
                 </button>
@@ -193,7 +193,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                   type="button"
                   class="icon-btn"
                   title="Downvote"
-                  onClick={() => void handleVoteClick(label.UUID, 0)}
+                  onClick={() => void handleVoteClick(label.UUID, 'down')}
                 >
                   ▼
                 </button>
@@ -263,7 +263,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                     type="button"
                     class="icon-btn"
                     title="Upvote"
-                    onClick={() => void handleVoteClick(props.toast!.segment!.UUID, 1)}
+                    onClick={() => void handleVoteClick(props.toast!.segment!.UUID, 'up')}
                   >
                     👍
                   </button>
@@ -271,7 +271,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                     type="button"
                     class="icon-btn"
                     title="Downvote"
-                    onClick={() => void handleVoteClick(props.toast!.segment!.UUID, 0)}
+                    onClick={() => void handleVoteClick(props.toast!.segment!.UUID, 'down')}
                   >
                     👎
                   </button>
@@ -381,14 +381,14 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                         <button
                           type="button"
                           class="icon-btn"
-                          onClick={() => void handleVoteClick(seg.UUID, 1)}
+                          onClick={() => void handleVoteClick(seg.UUID, 'up')}
                         >
                           👍
                         </button>
                         <button
                           type="button"
                           class="icon-btn"
-                          onClick={() => void handleVoteClick(seg.UUID, 0)}
+                          onClick={() => void handleVoteClick(seg.UUID, 'down')}
                         >
                           👎
                         </button>

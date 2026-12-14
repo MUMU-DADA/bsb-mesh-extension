@@ -8,8 +8,14 @@ import type {
   SkipSegment,
   UserInfoResponse,
 } from '../core/types';
-import type { SubmitSegmentItem } from '../mesh/protocol';
 import type { ExtensionSettings } from '../storage/schema';
+
+export interface SubmitSegmentInput {
+  segment: [number, number];
+  category: SegmentCategory;
+  actionType: ActionType;
+  description?: string;
+}
 
 /** Typed messages sent from Content Scripts / Popup / Options to the Background Worker. */
 export type ExtensionRequest =
@@ -38,23 +44,31 @@ export type ExtensionRequest =
       service: ServiceName;
       videoId: string;
       cid?: string;
+      usesCid: boolean;
       videoDuration: number;
-      segments: SubmitSegmentItem[];
+      segments: SubmitSegmentInput[];
     }
   | {
       type: 'VOTE_SEGMENT';
       service: ServiceName;
       uuid: string;
-      voteType?: 0 | 1 | 20;
+      voteType: 'up' | 'down' | 'undo' | 'category';
       category?: SegmentCategory;
     }
   | {
-      type: 'GET_USER_INFO';
+      type: 'GET_NATIVE_IDENTITY';
       service?: ServiceName;
     }
   | {
-      type: 'SET_USERNAME';
-      username: string;
+      type: 'IMPORT_MASTER_SEED';
+      masterSeedHex: string;
+    }
+  | {
+      type: 'ROTATE_MASTER_SEED';
+    }
+  | {
+      type: 'SET_DISPLAY_NAME';
+      displayName: string;
       service?: ServiceName;
     };
 
@@ -65,6 +79,7 @@ export interface MeshStatusResponse {
   nodes: MeshNodeRecord[];
   lastDiscoveryAt: number;
   localStats: LocalStats;
+  keyId: string;
 }
 
 export interface FetchSegmentsResponse {
@@ -82,19 +97,28 @@ export interface SubmitSegmentsResponse {
   ok: boolean;
   nodeUrl?: string;
   nodeName?: string;
-  created: SkipSegment[];
+  eventIds: string[];
+  accepted: number;
+  duplicates: number;
   error?: string;
 }
 
 export interface VoteSegmentResponse {
   ok: boolean;
   nodeUrl?: string;
+  eventId?: string;
+  rev?: number;
   error?: string;
 }
 
-export interface UserInfoResultResponse {
+export interface NativeIdentityResponse {
   ok: boolean;
-  userId: string;
+  suite: 1;
+  suiteLabel: 'Ed25519 + ML-DSA-44';
+  keyId: string;
+  pubkeyB64: string;
+  masterSeedHex: string;
+  displayProfileRev: number;
   info?: UserInfoResponse;
   error?: string;
 }

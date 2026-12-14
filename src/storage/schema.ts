@@ -28,8 +28,13 @@ export interface ExtensionSettings {
   /** Report anonymous segment skip counts to `/api/viewedVideoSponsorTime`. */
   trackSkipViews: boolean;
   keybinds: KeybindConfig;
-  /** Local anonymous SponsorBlock/BSB userID (generated lazily on first write/setup). */
-  userId: string | null;
+  /**
+   * Local Suite-1 (`Ed25519 + ML-DSA-44`) 32-byte master seed encoded as 64 lowercase hex chars.
+   * Never leaves the browser — all events and display profiles are signed locally.
+   */
+  masterSeedHex: string | null;
+  /** Monotonic revision counter for self-signed `SignedDisplayProfile` (`1..=1_000_000`). */
+  displayProfileRev: number;
 }
 
 export interface MeshPoolState {
@@ -38,9 +43,10 @@ export interface MeshPoolState {
 }
 
 export const STORAGE_KEYS = {
-  SETTINGS: 'bsb_mesh_settings_v1',
-  MESH_POOL: 'bsb_mesh_pool_v1',
+  SETTINGS: 'bsb_mesh_settings_v2',
+  MESH_POOL: 'bsb_mesh_pool_v2',
   LOCAL_STATS: 'bsb_mesh_local_stats_v1',
+  VOTE_REVS: 'bsb_mesh_vote_revs_v1',
 } as const;
 
 export const DEFAULT_CATEGORY_BEHAVIORS: Record<BuiltinCategory, CategoryBehavior> = {
@@ -83,7 +89,8 @@ export function createDefaultSettings(): ExtensionSettings {
     noticeDurationMs: 5_000,
     trackSkipViews: true,
     keybinds: { ...DEFAULT_KEYBINDS },
-    userId: null,
+    masterSeedHex: null,
+    displayProfileRev: 0,
   };
 }
 
@@ -120,5 +127,9 @@ export function mergeSettingsWithDefaults(
       ...defaults.keybinds,
       ...(raw.keybinds ?? {}),
     },
+    displayProfileRev:
+      typeof raw.displayProfileRev === 'number' && raw.displayProfileRev >= 0
+        ? Math.trunc(raw.displayProfileRev)
+        : 0,
   };
 }

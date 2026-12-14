@@ -1,3 +1,4 @@
+import type { SignedDisplayProfileV1, SignedEventV2 } from '../core/crypto';
 import {
   buildCanonicalSkipSegmentsPath,
   filterSegmentsByCid,
@@ -5,7 +6,6 @@ import {
   type SkipSegmentsQueryParams,
 } from '../core/hash';
 import type {
-  ActionType,
   FedNetworkSnapshot,
   HashedVideoResult,
   LockCategoryItem,
@@ -21,30 +21,11 @@ export interface FetchOptions {
   signal?: AbortSignal;
 }
 
-export interface SubmitSegmentItem {
-  segment: [number, number];
-  category: SegmentCategory;
-  actionType: ActionType;
-  description?: string;
-}
-
-export interface SubmitSegmentsRequest {
-  videoID: string;
-  userID: string;
-  service: ServiceName;
-  cid?: string;
-  videoDuration: number;
-  segments: SubmitSegmentItem[];
-  userAgent?: string;
-}
-
-export interface VoteSegmentRequest {
-  UUID: string;
-  userID: string;
-  /** 1 = upvote, 0 = downvote, 20 = undo vote. Omit when changing category. */
-  type?: 0 | 1 | 20;
-  /** New category when voting to recategorize a segment. */
-  category?: SegmentCategory;
+export interface FedIngestResult {
+  accepted: number;
+  duplicates: number;
+  rejected: number;
+  errors: string[];
 }
 
 async function fetchWithTimeout(
@@ -73,7 +54,10 @@ async function fetchWithTimeout(
   }
 }
 
-async function fetchJson<T>(url: string, options: FetchOptions = {}): Promise<{ data: T; rttMs: number }> {
+async function fetchJson<T>(
+  url: string,
+  options: FetchOptions = {},
+): Promise<{ data: T; rttMs: number }> {
   const { response, rttMs } = await fetchWithTimeout(
     url,
     { method: 'GET', headers: { Accept: 'application/json' } },
@@ -81,7 +65,9 @@ async function fetchJson<T>(url: string, options: FetchOptions = {}): Promise<{ 
   );
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw new Error(`HTTP ${response.status} from ${url}${errText ? `: ${errText.slice(0, 140)}` : ''}`);
+    throw new Error(
+      `HTTP ${response.status} from ${url}${errText ? `: ${errText.slice(0, 140)}` : ''}`,
+    );
   }
   const data = (await response.json()) as T;
   return { data, rttMs };
@@ -125,7 +111,9 @@ export async function fetchSkipSegmentsByHash(
   }
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw new Error(`HTTP ${response.status} from ${baseUrl}${path}${errText ? `: ${errText.slice(0, 140)}` : ''}`);
+    throw new Error(
+      `HTTP ${response.status} from ${baseUrl}${path}${errText ? `: ${errText.slice(0, 140)}` : ''}`,
+    );
   }
   const payload = (await response.json()) as HashedVideoResult[];
   const match = payload.find((entry) => entry.videoID === videoId);
@@ -133,9 +121,7 @@ export async function fetchSkipSegmentsByHash(
   return { segments, rttMs };
 }
 
-/**
- * Fetches moderator-locked categories for a video via hash-prefix lookup.
- */
+/** Fetches moderator-locked categories for a video via hash-prefix lookup. */
 export async function fetchLockCategoriesByHash(
   baseUrl: string,
   videoId: string,
@@ -149,10 +135,7 @@ export async function fetchLockCategoriesByHash(
     { method: 'GET', headers: { Accept: 'application/json' } },
     options,
   );
-  if (response.status === 404) {
-    return [];
-  }
-  if (!response.ok) {
+  if (response.status === 404 || !response.ok) {
     return [];
   }
   const items = (await response.json()) as LockCategoryItem[];
@@ -169,84 +152,86 @@ export async function fetchLockCategoriesByHash(
 }
 
 /**
- * Submits one or more segments via `POST /api/skipSegments` to a writable bridge node.
- * Bridge nodes mine PoW synchronously, so timeout defaults to 30 seconds.
+ * Broadcasts locally signed post-quantum `SignedEvent`s (`v = 2`, `origin = "native"`)
+ * directly to `POST /fed/v1/events`. Works on any healthy node without legacy bridges.
  */
-export async function submitSkipSegments(
+export async function postFedEvents(
   baseUrl: string,
-  req: SubmitSegmentsRequest,
+  events: readonly SignedEventV2[],
   options?: FetchOptions,
-): Promise<{ created: SkipSegment[]; rttMs: number }> {
-  const body: Record<string, unknown> = {
-    videoID: req.videoID,
-    userID: req.userID,
-    service: req.service,
-    videoDuration: req.videoDuration,
-    segments: req.segments,
-    userAgent: req.userAgent ?? 'bsb-mesh-extension/0.2.0',
-  };
-  if (req.cid) {
-    body.cid = req.cid;
-  }
-
+): Promise<{ result: FedIngestResult; rttMs: number }> {
   const { response, rttMs } = await fetchWithTimeout(
-    `${baseUrl}/api/skipSegments`,
+    `${baseUrl}/fed/v1/events`,
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ events }),
     },
-    { timeoutMs: 30_000, ...options },
+    { timeoutMs: 12_000, ...options },
   );
 
-  if (!response.ok) {
-    const errText = await response.text().catch(() => `HTTP ${response.status}`);
-    throw new Error(errText || `HTTP ${response.status}`);
+  const text = await response.text().catch(() => '');
+  let parsed: FedIngestResult | null = null;
+  try {
+    parsed = JSON.parse(text) as FedIngestResult;
+  } catch {
+    parsed = null;
   }
-  const created = (await response.json()) as SkipSegment[];
-  return { created, rttMs };
+
+  if (!response.ok) {
+    const detail = parsed?.errors?.join('; ') || text || `HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  if (!parsed) {
+    throw new Error('Malformed JSON response from /fed/v1/events');
+  }
+  return { result: parsed, rttMs };
 }
 
 /**
- * Casts an upvote (`1`), downvote (`0`), undo (`20`), or recategorization vote.
+ * Broadcasts a locally self-signed `SignedDisplayProfile` (`v = 1`, `subject_kind = "pubkey"`)
+ * directly to `POST /fed/v1/profiles`.
  */
-export async function voteOnSegment(
+export async function postFedProfiles(
   baseUrl: string,
-  req: VoteSegmentRequest,
+  profiles: readonly SignedDisplayProfileV1[],
   options?: FetchOptions,
-): Promise<{ rttMs: number }> {
-  const body: Record<string, unknown> = {
-    UUID: req.UUID,
-    userID: req.userID,
-  };
-  if (req.category) {
-    body.category = req.category;
-  } else if (req.type !== undefined) {
-    body.type = req.type;
-  }
-
+): Promise<{ result: FedIngestResult; rttMs: number }> {
   const { response, rttMs } = await fetchWithTimeout(
-    `${baseUrl}/api/voteOnSponsorTime`,
+    `${baseUrl}/fed/v1/profiles`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ profiles }),
     },
-    { timeoutMs: 20_000, ...options },
+    { timeoutMs: 12_000, ...options },
   );
-  if (!response.ok) {
-    const errText = await response.text().catch(() => `HTTP ${response.status}`);
-    throw new Error(errText || `HTTP ${response.status}`);
+
+  const text = await response.text().catch(() => '');
+  let parsed: FedIngestResult | null = null;
+  try {
+    parsed = JSON.parse(text) as FedIngestResult;
+  } catch {
+    parsed = null;
   }
-  return { rttMs };
+
+  if (!response.ok) {
+    const detail = parsed?.errors?.join('; ') || text || `HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  if (!parsed) {
+    throw new Error('Malformed JSON response from /fed/v1/profiles');
+  }
+  return { result: parsed, rttMs };
 }
 
-/**
- * Anonymously reports that a segment was skipped (`POST /api/viewedVideoSponsorTime`).
- */
+/** Anonymously reports that a segment was skipped (`POST /api/viewedVideoSponsorTime`). */
 export async function reportViewedSegment(
   baseUrl: string,
   uuid: string,
@@ -260,33 +245,16 @@ export async function reportViewedSegment(
   );
 }
 
-export async function fetchUserInfo(
+/** Queries public contribution statistics using the public 64-hex `key_id` (zero secrets sent). */
+export async function fetchUserInfoByKeyId(
   baseUrl: string,
-  userId: string,
+  keyId: string,
   options?: FetchOptions,
 ): Promise<UserInfoResponse> {
-  const search = new URLSearchParams({ userID: userId });
+  const search = new URLSearchParams({ publicUserID: keyId });
   const { data } = await fetchJson<UserInfoResponse>(
     `${baseUrl}/api/userInfo?${search.toString()}`,
     options,
   );
   return data;
-}
-
-export async function setRemoteUsername(
-  baseUrl: string,
-  userId: string,
-  username: string,
-  options?: FetchOptions,
-): Promise<void> {
-  const search = new URLSearchParams({ userID: userId, username });
-  const { response } = await fetchWithTimeout(
-    `${baseUrl}/api/setUsername?${search.toString()}`,
-    { method: 'POST' },
-    { timeoutMs: 10_000, ...options },
-  );
-  if (!response.ok) {
-    const errText = await response.text().catch(() => `HTTP ${response.status}`);
-    throw new Error(errText || `HTTP ${response.status}`);
-  }
 }

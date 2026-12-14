@@ -130,7 +130,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
   const handleVote = async (
     uuid: string,
-    voteType: 0 | 1 | 20,
+    voteType: 'up' | 'down' | 'undo',
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
       const res = (await browser.runtime.sendMessage({
@@ -156,6 +156,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         service: adapter.service,
         videoId: media.videoId,
         cid: adapter.usesCid ? media.cid : undefined,
+        usesCid: adapter.usesCid,
         videoDuration: duration,
         segments: drafts.map((d) => ({
           segment: [d.start, d.end] as [number, number],
@@ -168,7 +169,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       if (!res.ok) {
         return { ok: false, error: res.error };
       }
-      const count = res.created.length || drafts.length;
+      const count = res.eventIds.length || drafts.length;
       drafts = [];
       pendingMarkStart = null;
       syncProgressBar(true);

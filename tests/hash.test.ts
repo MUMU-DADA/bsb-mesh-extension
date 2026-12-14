@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCanonicalSkipSegmentsPath,
   filterSegmentsByCid,
-  generateUserId,
   sha256Hex,
   videoIdHashPrefix,
 } from '../src/core/hash';
@@ -52,10 +51,5 @@ describe('hash-prefix & cid helpers', () => {
       'legacy',
       'full',
     ]);
-  });
-
-  it('generates valid 36-char alphanumeric user IDs', () => {
-    const id = generateUserId();
-    expect(id).toMatch(/^[A-Za-z0-9]{36}$/);
   });
 });

@@ -1,16 +1,28 @@
-import { generateUserId } from '../core/hash';
+import {
+  buildSignedDisplayProfileV1,
+  buildSignedEventV2,
+  DEFAULT_SUBMIT_POW_BITS,
+  DEFAULT_VOTE_POW_BITS,
+  deriveNativeKeypair,
+  generateMasterSeedHex,
+  MAX_DISPLAY_PROFILE_POW_BITS,
+  parseMasterSeedHex,
+  type NativeHybridKeypair,
+  type NativeSegmentSubmitPayload,
+  type NativeSegmentVotePayload,
+  type SignedEventV2,
+} from '../core/crypto';
 import { MAINNET_PROFILE } from '../core/networks';
-import type { LocalStats, MeshNodeRecord, SegmentCategory, SkipSegment } from '../core/types';
+import type { LocalStats, MeshNodeRecord, SegmentCategory } from '../core/types';
 import {
   fetchFedNetwork,
   fetchLockCategoriesByHash,
   fetchNodeCapabilities,
   fetchSkipSegmentsByHash,
-  fetchUserInfo,
+  fetchUserInfoByKeyId,
+  postFedEvents,
+  postFedProfiles,
   reportViewedSegment,
-  setRemoteUsername,
-  submitSkipSegments,
-  voteOnSegment,
 } from '../mesh/protocol';
 import {
   applyProbeSnapshot,
@@ -26,8 +38,8 @@ import type {
   ExtensionRequest,
   FetchSegmentsResponse,
   MeshStatusResponse,
+  NativeIdentityResponse,
   SubmitSegmentsResponse,
-  UserInfoResultResponse,
   VoteSegmentResponse,
 } from '../messaging/protocol';
 import {
@@ -42,6 +54,7 @@ import {
 const DISCOVERY_ALARM = 'bsb-mesh-pool-discovery';
 const SEGMENT_CACHE_TTL_MS = 90_000;
 const SEGMENT_CACHE_MAX_ENTRIES = 120;
+const MAX_VOTE_REV = 32;
 
 interface CachedSegmentPayload {
   expiresAt: number;
@@ -51,6 +64,7 @@ interface CachedSegmentPayload {
 const segmentCache = new Map<string, CachedSegmentPayload>();
 const inFlightSegmentQueries = new Map<string, Promise<FetchSegmentsResponse>>();
 let discoveryInFlight: Promise<MeshPoolState> | null = null;
+let cachedKeypair: NativeHybridKeypair | null = null;
 
 async function loadSettings(): Promise<ExtensionSettings> {
   const stored = await browser.storage.local.get(STORAGE_KEYS.SETTINGS);
@@ -63,14 +77,36 @@ async function saveSettings(next: ExtensionSettings): Promise<ExtensionSettings>
   return next;
 }
 
-async function ensureUserId(): Promise<string> {
+/**
+ * Ensures the browser holds a local Suite-1 (`Ed25519 + ML-DSA-44`) hybrid keypair.
+ * The 32-byte master seed never leaves extension storage.
+ */
+async function ensureNativeKeypair(): Promise<NativeHybridKeypair> {
   const settings = await loadSettings();
-  if (settings.userId && settings.userId.length >= 8) {
-    return settings.userId;
+  let seed = settings.masterSeedHex ? parseMasterSeedHex(settings.masterSeedHex) : null;
+  if (!seed) {
+    seed = generateMasterSeedHex();
+    await saveSettings({ ...settings, masterSeedHex: seed, displayProfileRev: 0 });
   }
-  const userId = generateUserId();
-  await saveSettings({ ...settings, userId });
-  return userId;
+  if (cachedKeypair && cachedKeypair.masterSeedHex === seed) {
+    return cachedKeypair;
+  }
+  cachedKeypair = deriveNativeKeypair(seed);
+  return cachedKeypair;
+}
+
+async function allocateVoteRev(keyId: string, targetUuid: string): Promise<number> {
+  const stored = await browser.storage.local.get(STORAGE_KEYS.VOTE_REVS);
+  const map = (stored[STORAGE_KEYS.VOTE_REVS] as Record<string, number> | undefined) ?? {};
+  const mapKey = `${keyId}:${targetUuid}`;
+  const current = map[mapKey] ?? 0;
+  if (current >= MAX_VOTE_REV) {
+    throw new Error(`Maximum vote revision limit (${MAX_VOTE_REV}) reached for this segment`);
+  }
+  const nextRev = current + 1;
+  map[mapKey] = nextRev;
+  await browser.storage.local.set({ [STORAGE_KEYS.VOTE_REVS]: map });
+  return nextRev;
 }
 
 async function loadLocalStats(): Promise<LocalStats> {
@@ -84,7 +120,8 @@ async function loadLocalStats(): Promise<LocalStats> {
 
 async function recordLocalSkip(savedSeconds: number): Promise<LocalStats> {
   const current = await loadLocalStats();
-  const safeSaved = Number.isFinite(savedSeconds) && savedSeconds > 0 ? Math.min(savedSeconds, 7200) : 0;
+  const safeSaved =
+    Number.isFinite(savedSeconds) && savedSeconds > 0 ? Math.min(savedSeconds, 7200) : 0;
   const next: LocalStats = {
     totalSkips: current.totalSkips + 1,
     totalSavedSeconds: Math.round((current.totalSavedSeconds + safeSaved) * 10) / 10,
@@ -182,7 +219,6 @@ async function refreshMeshPoolInternal(): Promise<MeshPoolState> {
 
   await Promise.all([...byUrl.values()].map(probeOne));
 
-  // Immediately probe newly discovered peers so their capabilities/RTT are ready on first cycle.
   if (discoveredUrls.size > 0) {
     const newcomers: MeshNodeRecord[] = [];
     for (const url of discoveredUrls) {
@@ -252,7 +288,6 @@ async function handleFetchSegments(
     const settings = await loadSettings();
     let pool = await loadPool(settings);
     if (pool.lastDiscoveryAt === 0) {
-      // Trigger non-blocking discovery while immediately serving from seed nodes.
       void refreshMeshPool();
     }
 
@@ -331,8 +366,18 @@ async function handleFetchSegments(
 async function handleSubmitSegments(
   msg: Extract<ExtensionRequest, { type: 'SUBMIT_SEGMENTS' }>,
 ): Promise<SubmitSegmentsResponse> {
+  if (msg.segments.length === 0 || msg.segments.length > 25) {
+    return {
+      ok: false,
+      eventIds: [],
+      accepted: 0,
+      duplicates: 0,
+      error: 'Segments batch must contain 1..=25 items',
+    };
+  }
+
   const settings = await loadSettings();
-  const userId = await ensureUserId();
+  const kp = await ensureNativeKeypair();
   let pool = await loadPool(settings);
   if (pool.lastDiscoveryAt === 0) {
     pool = await refreshMeshPool();
@@ -348,53 +393,75 @@ async function handleSubmitSegments(
   if (ranked.length === 0) {
     return {
       ok: false,
-      created: [],
-      error: settings.pinnedNodeUrl
-        ? 'Pinned node is read-only or unavailable for writing'
-        : 'No writable bsb-mesh bridge node available',
+      eventIds: [],
+      accepted: 0,
+      duplicates: 0,
+      error: 'No healthy bsb-mesh node available',
     };
   }
 
-  let lastError = 'Submission failed';
-  for (const candidate of ranked.slice(0, 2)) {
+  const targetPowBits = Math.max(
+    DEFAULT_SUBMIT_POW_BITS,
+    ranked[0]!.submitPowBits ?? DEFAULT_SUBMIT_POW_BITS,
+  );
+  const nowMs = Date.now();
+  const videoDurationMs =
+    Number.isFinite(msg.videoDuration) && msg.videoDuration >= 0
+      ? Math.round(msg.videoDuration * 1000)
+      : 0;
+
+  const signedEvents: SignedEventV2[] = [];
+  for (let i = 0; i < msg.segments.length; i += 1) {
+    const item = msg.segments[i]!;
+    const payload: NativeSegmentSubmitPayload = {
+      video_id: msg.videoId,
+      cid: msg.usesCid ? (msg.cid ?? '') : '',
+      start_ms: Math.max(0, Math.round(item.segment[0] * 1000)),
+      end_ms: Math.max(0, Math.round(item.segment[1] * 1000)),
+      video_duration_ms: videoDurationMs,
+      category: item.category,
+      action_type: item.actionType,
+      description: (item.description ?? '').trim(),
+      service: msg.service,
+    };
+    signedEvents.push(
+      await buildSignedEventV2(kp, 'segment.submit', payload, nowMs + i, targetPowBits),
+    );
+  }
+
+  let lastError = 'Broadcast failed';
+  for (const candidate of ranked.slice(0, 3)) {
     try {
-      const { created } = await submitSkipSegments(candidate.url, {
-        videoID: msg.videoId,
-        userID: userId,
-        service: msg.service,
-        cid: msg.cid,
-        videoDuration: msg.videoDuration,
-        segments: msg.segments,
-      });
-      invalidateVideoCache(msg.service, msg.videoId);
-      return {
-        ok: true,
-        nodeUrl: candidate.url,
-        nodeName: candidate.nodeName || new URL(candidate.url).hostname,
-        created,
-      };
+      const { result } = await postFedEvents(candidate.url, signedEvents);
+      if (result.accepted > 0 || result.duplicates > 0) {
+        invalidateVideoCache(msg.service, msg.videoId);
+        return {
+          ok: true,
+          nodeUrl: candidate.url,
+          nodeName: candidate.nodeName || new URL(candidate.url).hostname,
+          eventIds: signedEvents.map((e) => e.event_id),
+          accepted: result.accepted,
+          duplicates: result.duplicates,
+        };
+      }
+      lastError = result.errors.join('; ') || 'Event rejected by node';
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
-      // Do not fail over on deterministic client/policy rejection (locked, duplicate, validation).
-      if (
-        lastError.includes('已被提交') ||
-        lastError.includes('locked') ||
-        lastError.includes('invalid') ||
-        lastError.includes('exceeds')
-      ) {
-        break;
-      }
     }
   }
-  return { ok: false, created: [], error: lastError };
+  return { ok: false, eventIds: [], accepted: 0, duplicates: 0, error: lastError };
 }
 
 async function handleVoteSegment(
   msg: Extract<ExtensionRequest, { type: 'VOTE_SEGMENT' }>,
 ): Promise<VoteSegmentResponse> {
   const settings = await loadSettings();
-  const userId = await ensureUserId();
-  const pool = await loadPool(settings);
+  const kp = await ensureNativeKeypair();
+  let pool = await loadPool(settings);
+  if (pool.lastDiscoveryAt === 0) {
+    pool = await refreshMeshPool();
+  }
+
   const ranked = rankNodesForRequest(pool.nodes, {
     service: msg.service,
     intent: 'write',
@@ -403,19 +470,89 @@ async function handleVoteSegment(
   });
 
   if (ranked.length === 0) {
-    return { ok: false, error: 'No writable bsb-mesh node available for voting' };
+    return { ok: false, error: 'No healthy bsb-mesh node available for voting' };
   }
 
-  let lastError = 'Vote failed';
-  for (const candidate of ranked.slice(0, 2)) {
+  const votePowBits = Math.max(
+    DEFAULT_VOTE_POW_BITS,
+    ranked[0]!.votePowBits ?? DEFAULT_VOTE_POW_BITS,
+  );
+
+  let rev: number;
+  try {
+    rev = await allocateVoteRev(kp.keyId, msg.uuid);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+
+  const payload: NativeSegmentVotePayload = {
+    target_uuid: msg.uuid,
+    rev,
+    vote_type: msg.voteType,
+    service: msg.service,
+    ...(msg.voteType === 'category' && msg.category ? { category: msg.category } : {}),
+  };
+  const signed = await buildSignedEventV2(kp, 'segment.vote', payload, Date.now(), votePowBits);
+
+  let lastError = 'Vote broadcast failed';
+  for (const candidate of ranked.slice(0, 3)) {
     try {
-      await voteOnSegment(candidate.url, {
-        UUID: msg.uuid,
-        userID: userId,
-        type: msg.voteType,
-        category: msg.category,
-      });
-      return { ok: true, nodeUrl: candidate.url };
+      const { result } = await postFedEvents(candidate.url, [signed]);
+      if (result.accepted > 0 || result.duplicates > 0) {
+        return { ok: true, nodeUrl: candidate.url, eventId: signed.event_id, rev };
+      }
+      lastError = result.errors.join('; ') || 'Vote rejected by node';
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return { ok: false, error: lastError };
+}
+
+async function handleSetDisplayName(
+  displayName: string,
+  service?: string,
+): Promise<BasicActionResponse> {
+  const settings = await loadSettings();
+  const kp = await ensureNativeKeypair();
+  let pool = await loadPool(settings);
+  if (pool.lastDiscoveryAt === 0) {
+    pool = await refreshMeshPool();
+  }
+
+  const ranked = rankNodesForRequest(pool.nodes, {
+    service: service ?? 'Bilibili',
+    intent: 'write',
+    expectedNetworkId: settings.activeNetwork.networkId || undefined,
+    pinnedNodeUrl: settings.pinnedNodeUrl,
+  });
+
+  if (ranked.length === 0) {
+    return { ok: false, error: 'No healthy bsb-mesh node available' };
+  }
+
+  const nextRev = settings.displayProfileRev + 1;
+  const powBits = Math.min(
+    MAX_DISPLAY_PROFILE_POW_BITS,
+    ranked[0]!.votePowBits ?? MAX_DISPLAY_PROFILE_POW_BITS,
+  );
+
+  let signedProfile;
+  try {
+    signedProfile = await buildSignedDisplayProfileV1(kp, displayName, nextRev, Date.now(), powBits);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+
+  let lastError = 'Failed to broadcast display profile';
+  for (const candidate of ranked.slice(0, 3)) {
+    try {
+      const { result } = await postFedProfiles(candidate.url, [signedProfile]);
+      if (result.accepted > 0 || result.duplicates > 0) {
+        await saveSettings({ ...settings, displayProfileRev: nextRev });
+        return { ok: true };
+      }
+      lastError = result.errors.join('; ') || 'Profile rejected by node';
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
     }
@@ -429,21 +566,21 @@ async function handleReportSkipView(uuid: string): Promise<void> {
     return;
   }
   const pool = await loadPool(settings);
-  const candidate = rankNodesForRequest(pool.nodes, {
-    service: 'Bilibili',
-    intent: 'read',
-    expectedNetworkId: settings.activeNetwork.networkId || undefined,
-    pinnedNodeUrl: settings.pinnedNodeUrl,
-  })[0] ?? pool.nodes[0];
+  const candidate =
+    rankNodesForRequest(pool.nodes, {
+      service: 'Bilibili',
+      intent: 'read',
+      expectedNetworkId: settings.activeNetwork.networkId || undefined,
+      pinnedNodeUrl: settings.pinnedNodeUrl,
+    })[0] ?? pool.nodes[0];
 
-  if (!candidate) {
-    return;
-  }
+  if (!candidate) return;
   await reportViewedSegment(candidate.url, uuid).catch(() => undefined);
 }
 
 export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
+    void ensureNativeKeypair();
     void refreshMeshPool();
     void browser.alarms.create(DISCOVERY_ALARM, { periodInMinutes: 15 });
   });
@@ -467,7 +604,11 @@ export default defineBackground(() => {
     switch (message.type) {
       case 'GET_MESH_STATUS':
         return (async (): Promise<MeshStatusResponse> => {
-          const [settings, localStats] = await Promise.all([loadSettings(), loadLocalStats()]);
+          const [settings, localStats, kp] = await Promise.all([
+            loadSettings(),
+            loadLocalStats(),
+            ensureNativeKeypair(),
+          ]);
           const pool = await loadPool(settings);
           return {
             networkName: settings.activeNetwork.name || MAINNET_PROFILE.name,
@@ -476,15 +617,17 @@ export default defineBackground(() => {
             nodes: pool.nodes,
             lastDiscoveryAt: pool.lastDiscoveryAt,
             localStats,
+            keyId: kp.keyId,
           };
         })();
 
       case 'REFRESH_MESH_POOL':
         return (async (): Promise<MeshStatusResponse> => {
-          const [settings, pool, localStats] = await Promise.all([
+          const [settings, pool, localStats, kp] = await Promise.all([
             loadSettings(),
             refreshMeshPool(),
             loadLocalStats(),
+            ensureNativeKeypair(),
           ]);
           return {
             networkName: settings.activeNetwork.name,
@@ -493,6 +636,7 @@ export default defineBackground(() => {
             nodes: pool.nodes,
             lastDiscoveryAt: pool.lastDiscoveryAt,
             localStats,
+            keyId: kp.keyId,
           };
         })();
 
@@ -503,7 +647,6 @@ export default defineBackground(() => {
           if (first.consistent || first.comparedNodes < 2) {
             return first;
           }
-          // Brief retry to avoid false positives while a brand-new event is propagating across peers.
           await new Promise((r) => setTimeout(r, 2_000));
           const retriedPool = await refreshMeshPool();
           return evaluateRootConsensus(retriedPool.nodes);
@@ -547,8 +690,12 @@ export default defineBackground(() => {
         return (async (): Promise<ExtensionSettings> => {
           const current = await loadSettings();
           const defaults = createDefaultSettings();
-          // Preserve local userId so users do not accidentally lose submission identity.
-          const next: ExtensionSettings = { ...defaults, userId: current.userId };
+          // Preserve local Suite-1 identity seed & displayProfileRev on settings reset.
+          const next: ExtensionSettings = {
+            ...defaults,
+            masterSeedHex: current.masterSeedHex,
+            displayProfileRev: current.displayProfileRev,
+          };
           await saveSettings(next);
           segmentCache.clear();
           return next;
@@ -604,10 +751,10 @@ export default defineBackground(() => {
       case 'VOTE_SEGMENT':
         return handleVoteSegment(message);
 
-      case 'GET_USER_INFO':
-        return (async (): Promise<UserInfoResultResponse> => {
-          const userId = await ensureUserId();
+      case 'GET_NATIVE_IDENTITY':
+        return (async (): Promise<NativeIdentityResponse> => {
           const settings = await loadSettings();
+          const kp = await ensureNativeKeypair();
           const pool = await loadPool(settings);
           const ranked = rankNodesForRequest(pool.nodes, {
             service: message.service ?? 'Bilibili',
@@ -617,41 +764,68 @@ export default defineBackground(() => {
           });
           const node = ranked[0] ?? pool.nodes[0];
           if (!node) {
-            return { ok: false, userId, error: 'No node available' };
+            return {
+              ok: true,
+              suite: 1,
+              suiteLabel: 'Ed25519 + ML-DSA-44',
+              keyId: kp.keyId,
+              pubkeyB64: kp.pubkeyB64,
+              masterSeedHex: kp.masterSeedHex,
+              displayProfileRev: settings.displayProfileRev,
+            };
           }
           try {
-            const info = await fetchUserInfo(node.url, userId);
-            return { ok: true, userId, info };
+            const info = await fetchUserInfoByKeyId(node.url, kp.keyId);
+            return {
+              ok: true,
+              suite: 1,
+              suiteLabel: 'Ed25519 + ML-DSA-44',
+              keyId: kp.keyId,
+              pubkeyB64: kp.pubkeyB64,
+              masterSeedHex: kp.masterSeedHex,
+              displayProfileRev: settings.displayProfileRev,
+              info,
+            };
           } catch (err) {
             return {
               ok: false,
-              userId,
+              suite: 1,
+              suiteLabel: 'Ed25519 + ML-DSA-44',
+              keyId: kp.keyId,
+              pubkeyB64: kp.pubkeyB64,
+              masterSeedHex: kp.masterSeedHex,
+              displayProfileRev: settings.displayProfileRev,
               error: err instanceof Error ? err.message : String(err),
             };
           }
         })();
 
-      case 'SET_USERNAME':
+      case 'IMPORT_MASTER_SEED':
         return (async (): Promise<BasicActionResponse> => {
-          const userId = await ensureUserId();
+          const parsed = parseMasterSeedHex(message.masterSeedHex);
+          if (!parsed) {
+            return {
+              ok: false,
+              error: 'Master seed must be exactly 64 lowercase hexadecimal characters',
+            };
+          }
           const settings = await loadSettings();
-          const pool = await loadPool(settings);
-          const node = rankNodesForRequest(pool.nodes, {
-            service: message.service ?? 'Bilibili',
-            intent: 'write',
-            expectedNetworkId: settings.activeNetwork.networkId || undefined,
-            pinnedNodeUrl: settings.pinnedNodeUrl,
-          })[0];
-          if (!node) {
-            return { ok: false, error: 'No writable node available' };
-          }
-          try {
-            await setRemoteUsername(node.url, userId, message.username.trim());
-            return { ok: true };
-          } catch (err) {
-            return { ok: false, error: err instanceof Error ? err.message : String(err) };
-          }
+          cachedKeypair = deriveNativeKeypair(parsed);
+          await saveSettings({ ...settings, masterSeedHex: parsed, displayProfileRev: 0 });
+          return { ok: true };
         })();
+
+      case 'ROTATE_MASTER_SEED':
+        return (async (): Promise<BasicActionResponse> => {
+          const settings = await loadSettings();
+          const nextSeed = generateMasterSeedHex();
+          cachedKeypair = deriveNativeKeypair(nextSeed);
+          await saveSettings({ ...settings, masterSeedHex: nextSeed, displayProfileRev: 0 });
+          return { ok: true };
+        })();
+
+      case 'SET_DISPLAY_NAME':
+        return handleSetDisplayName(message.displayName, message.service);
 
       default:
         return undefined;

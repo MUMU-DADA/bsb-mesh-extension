@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { generateUserId } from '../src/core/hash';
+import {
+  buildSignedDisplayProfileV1,
+  buildSignedEventV2,
+  deriveNativeKeypair,
+  generateMasterSeedHex,
+} from '../src/core/crypto';
 import { MAINNET_PROFILE } from '../src/core/networks';
 import {
   fetchFedNetwork,
   fetchNodeCapabilities,
   fetchSkipSegmentsByHash,
-  fetchUserInfo,
+  fetchUserInfoByKeyId,
+  postFedEvents,
+  postFedProfiles,
   reportViewedSegment,
-  setRemoteUsername,
-  submitSkipSegments,
-  voteOnSegment,
 } from '../src/mesh/protocol';
 import {
   applyProbeSnapshot,
@@ -20,7 +24,7 @@ import {
 const LIVE_MAINNET = process.env.BSB_E2E_MAINNET === '1';
 const TESTNET_URL = process.env.BSB_E2E_TESTNET_URL;
 
-describe('optional live protocol integration tests', () => {
+describe('optional live native protocol integration tests', () => {
   it.skipIf(!LIVE_MAINNET)(
     'probes mainnet bootstrap seeds in parallel and verifies multi-node root consensus',
     async () => {
@@ -56,64 +60,117 @@ describe('optional live protocol integration tests', () => {
   );
 
   it.skipIf(!TESTNET_URL)(
-    'round-trips submit, cid filter, vote, view report, username, and YouTube submit on isolated testnet',
+    'round-trips native PQ Ed25519+ML-DSA-44 submit, vote, self-signed display profile, and readback',
     async () => {
       const url = TESTNET_URL!;
-      const userId = generateUserId();
+      const kp = deriveNativeKeypair(generateMasterSeedHex());
+      const now = Date.now();
 
-      // 1. Submit Bilibili sponsor + full-video AIGC label
-      const submitRes = await submitSkipSegments(url, {
-        videoID: 'BV1TestMeshExt1',
-        userID: userId,
-        service: 'Bilibili',
-        cid: '998877',
-        videoDuration: 300,
-        segments: [
-          { segment: [12.5, 28.0], category: 'sponsor', actionType: 'skip', description: 'test ad' },
-          { segment: [0, 0], category: 'aigc_voiceover', actionType: 'full', description: '' },
-        ],
-      });
-      expect(submitRes.created).toHaveLength(2);
+      // 1. Locally mine 18-bit PoW + hybrid-sign Bilibili sponsor + full-video AIGC + YouTube hook
+      const evBiliSponsor = await buildSignedEventV2(
+        kp,
+        'segment.submit',
+        {
+          video_id: 'BV1NativePQExt1',
+          cid: '998877',
+          start_ms: 12500,
+          end_ms: 28000,
+          video_duration_ms: 300000,
+          category: 'sponsor',
+          action_type: 'skip',
+          description: 'native PQ ad',
+          service: 'Bilibili',
+        },
+        now,
+        18,
+      );
+      const evBiliAigc = await buildSignedEventV2(
+        kp,
+        'segment.submit',
+        {
+          video_id: 'BV1NativePQExt1',
+          cid: '998877',
+          start_ms: 0,
+          end_ms: 0,
+          video_duration_ms: 300000,
+          category: 'aigc_voiceover',
+          action_type: 'full',
+          description: '',
+          service: 'Bilibili',
+        },
+        now + 1,
+        18,
+      );
+      const evYtHook = await buildSignedEventV2(
+        kp,
+        'segment.submit',
+        {
+          video_id: 'dQw4w9WgXcQ',
+          cid: '',
+          start_ms: 5000,
+          end_ms: 18500,
+          video_duration_ms: 212000,
+          category: 'hook',
+          action_type: 'skip',
+          description: '',
+          service: 'YouTube',
+        },
+        now + 2,
+        18,
+      );
 
-      // 2. Read back matching cid
+      const ingest = await postFedEvents(url, [evBiliSponsor, evBiliAigc, evYtHook]);
+      expect(ingest.result.accepted).toBe(3);
+      expect(ingest.result.rejected).toBe(0);
+
+      // 2. Read back Bilibili segments via hash-prefix and verify cid filtering
       const readBack = await fetchSkipSegmentsByHash(
         url,
-        'BV1TestMeshExt1',
+        'BV1NativePQExt1',
         { service: 'Bilibili', categories: ['sponsor', 'aigc_voiceover'], actionTypes: ['skip', 'full'] },
         '998877',
         true,
       );
       expect(readBack.segments).toHaveLength(2);
+      expect(readBack.segments.map((s) => s.UUID)).toContain(evBiliSponsor.event_id);
 
-      // 3. Different cid keeps full-video label but hides other part's skip segment
       const otherPart = await fetchSkipSegmentsByHash(
         url,
-        'BV1TestMeshExt1',
+        'BV1NativePQExt1',
         { service: 'Bilibili', categories: ['sponsor', 'aigc_voiceover'], actionTypes: ['skip', 'full'] },
         '111111',
         true,
       );
       expect(otherPart.segments.map((s) => s.category)).toEqual(['aigc_voiceover']);
 
-      // 4. Vote, view report, username update, and userInfo
-      const targetUuid = submitRes.created[0]!.UUID;
-      await voteOnSegment(url, { UUID: targetUuid, userID: userId, type: 1 });
-      await reportViewedSegment(url, targetUuid);
-      await setRemoteUsername(url, userId, 'mesh-tester');
-      const info = await fetchUserInfo(url, userId);
-      expect(info.userName).toBe('mesh-tester');
-      expect(info.segmentCount).toBeGreaterThanOrEqual(2);
+      // 3. Locally sign a native segment.vote (14-bit PoW) by a second native keypair
+      const voterKp = deriveNativeKeypair(generateMasterSeedHex());
+      const voteEv = await buildSignedEventV2(
+        voterKp,
+        'segment.vote',
+        {
+          target_uuid: evBiliSponsor.event_id,
+          rev: 1,
+          vote_type: 'up',
+          service: 'Bilibili',
+        },
+        Date.now(),
+        14,
+      );
+      const voteIngest = await postFedEvents(url, [voteEv]);
+      expect(voteIngest.result.accepted).toBe(1);
 
-      // 5. YouTube submission with site-specific `hook` category
-      const ytSubmit = await submitSkipSegments(url, {
-        videoID: 'dQw4w9WgXcQ',
-        userID: userId,
-        service: 'YouTube',
-        videoDuration: 212,
-        segments: [{ segment: [5, 18.5], category: 'hook', actionType: 'skip', description: '' }],
-      });
-      expect(ytSubmit.created).toHaveLength(1);
+      // 4. Report view count + self-sign display profile (`POST /fed/v1/profiles`)
+      await reportViewedSegment(url, evBiliSponsor.event_id);
+      const profile = await buildSignedDisplayProfileV1(kp, 'PQ Native Pioneer', 1, Date.now(), 14);
+      const profIngest = await postFedProfiles(url, [profile]);
+      expect(profIngest.result.accepted).toBe(1);
+
+      // 5. Verify publicUserID = key_id lookup reflects self-signed display name & submissions
+      const info = await fetchUserInfoByKeyId(url, kp.keyId);
+      expect(info.userName).toBe('PQ Native Pioneer');
+      expect(info.segmentCount).toBeGreaterThanOrEqual(3);
     },
-    30_000,
+    45_000,
   );
 });
