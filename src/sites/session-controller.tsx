@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { FrameRateDetector } from '../core/frame-timing';
 import { isEditableEventTarget, matchesKeybind } from '../core/keybinds';
-import { PlaybackEngine } from '../core/playback-engine';
+import { makePreviewKey, PlaybackEngine, type PreviewMode } from '../core/playback-engine';
 import type {
   ActionType,
   DraftSegment,
@@ -90,6 +90,8 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   let prefillStart: number | null = null;
   let prefillEnd: number | null = null;
   let activeChapter: SkipSegment | null = null;
+  let previewingKey: string | null = null;
+  const verifiedPreviewKeys = new Set<string>();
 
   let lastProgressSignature = '';
   let lastControlsSignature = '';
@@ -133,12 +135,21 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     videoEl.currentTime = clamped;
   };
 
+  const resetActivePreview = () => {
+    const restoreMuted = engine.clearPreviewTransition();
+    if (restoreMuted !== null && videoEl) {
+      videoEl.muted = restoreMuted;
+    }
+    previewingKey = null;
+  };
+
   /**
    * Frame-accurate seek used when stepping/nudging segment boundaries in the editor.
    * Pauses playback when requested so the user can visually inspect the exact target frame.
    */
   const stepSeekVideo = (seconds: number, pauseForInspect = false) => {
     if (!videoEl || !Number.isFinite(seconds)) return;
+    resetActivePreview();
     if (pauseForInspect && !videoEl.paused && typeof videoEl.pause === 'function') {
       videoEl.pause();
     }
@@ -253,15 +264,20 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     renderOverlay();
   };
 
-  const handlePreviewTransition = (start: number, end: number) => {
-    const leadIn = engine.armPreviewTransition(start, end);
+  const handlePreviewTransition = (start: number, end: number, mode: PreviewMode = 'skip') => {
+    resetActivePreview();
+    const leadIn = engine.armPreviewTransition(start, end, mode);
+    previewingKey = makePreviewKey(mode, start, end);
     seekVideo(leadIn);
     if (videoEl && videoEl.paused && typeof videoEl.play === 'function') {
       void Promise.resolve(videoEl.play()).catch(() => undefined);
     }
     armPrecisionTimer(true);
     const t = getMessages(settings.locale);
-    setTransientToast({ kind: 'info', message: t.previewingNotice }, 2_500);
+    setTransientToast(
+      { kind: 'info', message: mode === 'mute' ? t.previewingMuteNotice : t.previewingNotice },
+      2_500,
+    );
   };
 
   const handleVote = async (
@@ -458,6 +474,8 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         drafts={drafts}
         prefillStart={prefillStart}
         prefillEnd={prefillEnd}
+        previewingKey={previewingKey}
+        verifiedPreviewKeys={[...verifiedPreviewKeys]}
         showFullLabels={settings.showFullVideoLabels}
         onToastHoverChange={(hovered) => {
           toastHovered = hovered;
@@ -857,6 +875,8 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         drawerOpen = false;
         detectedFps = null;
         fpsDetector.reset();
+        resetActivePreview();
+        verifiedPreviewKeys.clear();
         clearPrecisionTimer();
         clearToast();
         engine.setSegments([], settings.categoryBehaviors);
@@ -883,6 +903,8 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     activeChapter = null;
     detectedFps = null;
     fpsDetector.reset();
+    resetActivePreview();
+    verifiedPreviewKeys.clear();
     clearPrecisionTimer();
     clearToast();
     engine.setSegments([], settings.categoryBehaviors);
@@ -942,6 +964,20 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
 
     let rendered = false;
+
+    if (result.previewCompleted) {
+      previewingKey = null;
+      verifiedPreviewKeys.add(result.previewCompleted.key);
+      const t = getMessages(settings.locale);
+      setTransientToast({ kind: 'info', message: t.previewVerifiedNotice }, 2_200);
+      rendered = true;
+    } else if (result.previewCancelled) {
+      if (previewingKey !== null) {
+        previewingKey = null;
+        renderOverlay();
+        rendered = true;
+      }
+    }
 
     if (result.activeMute) {
       if (toast?.kind !== 'muted' || toast.segment?.UUID !== result.activeMute.UUID) {
@@ -1116,6 +1152,8 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     disposed = true;
     stopNavigation();
     window.clearInterval(tickTimer);
+    resetActivePreview();
+    verifiedPreviewKeys.clear();
     clearPrecisionTimer();
     clearToast();
     window.removeEventListener('keydown', onKeyDown, true);

@@ -6,6 +6,20 @@ export interface PlaybackDecision {
   targetTime?: number;
 }
 
+export type PreviewMode = 'skip' | 'mute';
+
+export interface PreviewCompletedInfo {
+  mode: PreviewMode;
+  start: number;
+  end: number;
+  /** Canonical 1ms key (`mode:startMs:endMs`) identifying the verified range. */
+  key: string;
+}
+
+export function makePreviewKey(mode: PreviewMode, start: number, end: number): string {
+  return `${mode}:${Math.round(start * 1000)}:${Math.round(end * 1000)}`;
+}
+
 export interface PlaybackTickResult {
   /** If defined, controller should seek video.currentTime to this timestamp. */
   seekTo?: number;
@@ -21,6 +35,10 @@ export interface PlaybackTickResult {
   activeChapter: SkipSegment | null;
   /** True when a draft preview-skip transition just jumped from start -> end. */
   previewJumped?: boolean;
+  /** Populated once a skip/mute preview actually executes its transition at `start`. */
+  previewCompleted?: PreviewCompletedInfo;
+  /** True if an armed preview was aborted before reaching its transition point. */
+  previewCancelled?: boolean;
 }
 
 export interface NetDurationSummary {
@@ -30,9 +48,11 @@ export interface NetDurationSummary {
 }
 
 export interface PreviewRange {
+  mode: PreviewMode;
   start: number;
   end: number;
-  jumped: boolean;
+  triggered: boolean;
+  preMuteUserState: boolean | null;
 }
 
 /**
@@ -248,19 +268,34 @@ export class PlaybackEngine {
 
   /**
    * Starts a segment transition preview: returns the lead-in timestamp (`start - 2s`),
-   * and `tick()` will perform a single simulated jump from `start` -> `end`.
+   * and `tick()` will perform either a simulated skip (`start -> end`) or a real mute preview.
    */
-  armPreviewTransition(start: number, end: number): number {
+  armPreviewTransition(start: number, end: number, mode: PreviewMode = 'skip'): number {
     if (end <= start) {
       this.previewRange = null;
       return Math.max(0, start);
     }
-    this.previewRange = { start, end, jumped: false };
+    this.previewRange = {
+      mode,
+      start,
+      end,
+      triggered: false,
+      preMuteUserState: null,
+    };
     return Math.max(0, start - 2.0);
   }
 
-  clearPreviewTransition(): void {
+  /**
+   * Clears any active preview. Returns the user's pre-preview muted state if a mute preview
+   * had actively muted the video so the caller can restore audio cleanly.
+   */
+  clearPreviewTransition(): boolean | null {
+    const restore =
+      this.previewRange?.mode === 'mute' && this.previewRange.triggered
+        ? (this.previewRange.preMuteUserState ?? false)
+        : null;
     this.previewRange = null;
+    return restore;
   }
 
   /**
@@ -277,9 +312,15 @@ export class PlaybackEngine {
       }
     };
 
-    if (this.previewRange && !this.previewRange.jumped) {
-      consider(this.previewRange.start);
-      return nearest;
+    if (this.previewRange) {
+      if (!this.previewRange.triggered) {
+        consider(this.previewRange.start);
+        return nearest;
+      }
+      if (this.previewRange.mode === 'mute') {
+        consider(this.previewRange.end);
+        return nearest;
+      }
     }
 
     for (const seg of this.getVisibleSegments()) {
@@ -408,23 +449,92 @@ export class PlaybackEngine {
     // 0. Handle active draft transition preview before normal segment rules.
     if (this.previewRange) {
       const pr = this.previewRange;
-      if (!pr.jumped && currentTime >= pr.start && currentTime < pr.end - 0.04) {
-        pr.jumped = true;
-        this.previewRange = null;
+
+      if (pr.mode === 'skip') {
+        if (!pr.triggered && currentTime >= pr.start && currentTime < pr.end - 0.04) {
+          pr.triggered = true;
+          this.previewRange = null;
+          return {
+            seekTo:
+              options.videoDuration > 0
+                ? Math.min(pr.end, Math.max(0, options.videoDuration - 0.02))
+                : pr.end,
+            manualPrompt: null,
+            activeMute: null,
+            activeChapter,
+            previewJumped: true,
+            previewCompleted: {
+              mode: 'skip',
+              start: pr.start,
+              end: pr.end,
+              key: makePreviewKey('skip', pr.start, pr.end),
+            },
+          };
+        }
+        if (currentTime > pr.end + 1.0 || currentTime < pr.start - 5.0) {
+          this.previewRange = null;
+          return {
+            manualPrompt: null,
+            activeMute: null,
+            activeChapter,
+            previewCancelled: true,
+          };
+        }
         return {
-          seekTo:
-            options.videoDuration > 0
-              ? Math.min(pr.end, Math.max(0, options.videoDuration - 0.02))
-              : pr.end,
           manualPrompt: null,
           activeMute: null,
           activeChapter,
-          previewJumped: true,
         };
       }
-      if (currentTime > pr.end + 1.0 || currentTime < pr.start - 5.0) {
-        this.previewRange = null;
+
+      // Mute preview: play -2s lead-in, engage mute at `start` (marking preview verified),
+      // and restore original user mute state once playback passes `end` or leaves range.
+      if (currentTime >= pr.start && currentTime < pr.end - 0.02) {
+        if (!pr.triggered) {
+          pr.preMuteUserState = options.currentlyMuted;
+          pr.triggered = true;
+          return {
+            desiredMuted: options.currentlyMuted ? undefined : true,
+            manualPrompt: null,
+            activeMute: null,
+            activeChapter,
+            previewCompleted: {
+              mode: 'mute',
+              start: pr.start,
+              end: pr.end,
+              key: makePreviewKey('mute', pr.start, pr.end),
+            },
+          };
+        }
+        return {
+          desiredMuted: options.currentlyMuted ? undefined : true,
+          manualPrompt: null,
+          activeMute: null,
+          activeChapter,
+        };
       }
+
+      if (pr.triggered && (currentTime >= pr.end - 0.02 || currentTime < pr.start - 0.5)) {
+        const restoreTo = pr.preMuteUserState ?? false;
+        this.previewRange = null;
+        return {
+          desiredMuted: options.currentlyMuted !== restoreTo ? restoreTo : undefined,
+          manualPrompt: null,
+          activeMute: null,
+          activeChapter,
+        };
+      }
+
+      if (!pr.triggered && (currentTime > pr.end + 1.0 || currentTime < pr.start - 5.0)) {
+        this.previewRange = null;
+        return {
+          manualPrompt: null,
+          activeMute: null,
+          activeChapter,
+          previewCancelled: true,
+        };
+      }
+
       return {
         manualPrompt: null,
         activeMute: null,

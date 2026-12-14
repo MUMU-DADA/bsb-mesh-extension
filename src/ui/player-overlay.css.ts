@@ -615,6 +615,37 @@ export const PLAYER_OVERLAY_CSS = `
   gap: 6px;
 }
 
+.preview-gate {
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.preview-gate.pending {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.preview-gate.running {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+}
+
+.preview-gate.verified {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.38);
+}
+
+.preview-gate.muted {
+  background: rgba(148, 163, 184, 0.12);
+  color: rgba(203, 213, 225, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
 .hidden-bar {
   display: flex;
   justify-content: space-between;

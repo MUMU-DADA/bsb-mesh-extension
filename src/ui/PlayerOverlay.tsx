@@ -13,7 +13,11 @@ import {
   stepByFrames,
   type ManualFpsOption,
 } from '../core/frame-timing';
-import type { NetDurationSummary } from '../core/playback-engine';
+import {
+  makePreviewKey,
+  type NetDurationSummary,
+  type PreviewMode,
+} from '../core/playback-engine';
 import type {
   ActionType,
   DraftSegment,
@@ -64,6 +68,8 @@ export interface PlayerOverlayProps {
   drafts: readonly DraftSegment[];
   prefillStart: number | null;
   prefillEnd: number | null;
+  previewingKey: string | null;
+  verifiedPreviewKeys: readonly string[];
   showFullLabels: boolean;
   onToastHoverChange: (hovered: boolean) => void;
   onCloseToast: () => void;
@@ -73,7 +79,7 @@ export interface PlayerOverlayProps {
   onUnmute: () => void;
   onSeekTo: (seconds: number) => void;
   onStepSeekTo: (seconds: number, pauseForInspect?: boolean) => void;
-  onPreviewTransition: (start: number, end: number) => void;
+  onPreviewTransition: (start: number, end: number, mode?: PreviewMode) => void;
   onVote: (
     uuid: string,
     voteType: 'up' | 'down' | 'undo' | 'category',
@@ -228,14 +234,39 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
     }
   };
 
+  const requiresPreview = actionType === 'skip' || actionType === 'mute';
+  const previewMode: PreviewMode = actionType === 'mute' ? 'mute' : 'skip';
+  const parsedFormStart = actionType === 'full' ? 0 : parseTimeInput(startText);
+  const parsedFormEnd =
+    actionType === 'full'
+      ? 0
+      : actionType === 'poi'
+        ? parsedFormStart
+        : parseTimeInput(endText);
+  const hasValidPreviewRange =
+    requiresPreview &&
+    parsedFormStart !== null &&
+    parsedFormEnd !== null &&
+    parsedFormEnd - parsedFormStart >= 0.2 &&
+    (props.videoDuration <= 0 || parsedFormEnd <= props.videoDuration + 1);
+  const currentPreviewKey = hasValidPreviewRange
+    ? makePreviewKey(previewMode, parsedFormStart, parsedFormEnd)
+    : null;
+  const isCurrentPreviewRunning =
+    currentPreviewKey !== null && props.previewingKey === currentPreviewKey;
+  const isCurrentPreviewVerified =
+    !requiresPreview ||
+    (currentPreviewKey !== null && props.verifiedPreviewKeys.includes(currentPreviewKey));
+
   const handlePreviewCurrentForm = () => {
     const start = parseTimeInput(startText);
     const end = parseTimeInput(endText);
-    if (start === null || end === null || end <= start) {
+    if (start === null || end === null || end - start < 0.2) {
       setFeedback({ ok: false, text: t.validationErrors.invalid_time_range ?? 'Invalid range' });
       return;
     }
-    props.onPreviewTransition(start, end);
+    setFeedback(null);
+    props.onPreviewTransition(start, end, previewMode);
   };
 
   const handleAddDraft = () => {
@@ -261,6 +292,10 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
         ok: false,
         text: t.validationErrors[check.reason ?? ''] ?? (check.reason ?? 'Invalid segment'),
       });
+      return;
+    }
+    if (requiresPreview && !isCurrentPreviewVerified) {
+      setFeedback({ ok: false, text: t.previewRequiredError });
       return;
     }
     props.onAddDraft(draft);
@@ -659,13 +694,17 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                                   ? formatTime(seg.segment[0], true)
                                   : `${formatTime(seg.segment[0], true)} - ${formatTime(seg.segment[1], true)}`}
                             </button>
-                            {seg.actionType !== 'full' && seg.actionType !== 'poi' && (
+                            {(seg.actionType === 'skip' || seg.actionType === 'mute') && (
                               <button
                                 type="button"
                                 class="icon-btn"
-                                title={t.previewSkip}
+                                title={seg.actionType === 'mute' ? t.previewMute : t.previewSkip}
                                 onClick={() =>
-                                  props.onPreviewTransition(seg.segment[0], seg.segment[1])
+                                  props.onPreviewTransition(
+                                    seg.segment[0],
+                                    seg.segment[1],
+                                    seg.actionType === 'mute' ? 'mute' : 'skip',
+                                  )
                                 }
                               >
                                 ▶
@@ -1027,22 +1066,48 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                   />
                 </div>
 
+                {requiresPreview && (
+                  <div
+                    class={`preview-gate ${
+                      !hasValidPreviewRange
+                        ? 'muted'
+                        : isCurrentPreviewRunning
+                          ? 'running'
+                          : isCurrentPreviewVerified
+                            ? 'verified'
+                            : 'pending'
+                    }`}
+                  >
+                    {!hasValidPreviewRange
+                      ? t.previewGateNeedRange
+                      : isCurrentPreviewRunning
+                        ? t.previewGateRunning
+                        : isCurrentPreviewVerified
+                          ? t.previewGateVerified
+                          : t.previewGatePending}
+                  </div>
+                )}
+
                 <div class="action-pair">
-                  {actionType !== 'full' && actionType !== 'poi' ? (
+                  {requiresPreview ? (
                     <button
                       type="button"
-                      class="btn accent"
+                      class={`btn ${isCurrentPreviewVerified ? 'accent' : ''}`}
+                      disabled={!hasValidPreviewRange}
                       onClick={handlePreviewCurrentForm}
                     >
-                      ▶ {t.previewSkip} (-2s)
+                      ▶ {previewMode === 'mute' ? t.previewMute : t.previewSkip} (-2s)
                     </button>
                   ) : (
                     <span />
                   )}
                   <button
                     type="button"
-                    class="btn secondary"
-                    disabled={isLocked}
+                    class={`btn ${requiresPreview && !isCurrentPreviewVerified ? 'secondary' : ''}`}
+                    disabled={isLocked || (requiresPreview && !isCurrentPreviewVerified)}
+                    title={
+                      requiresPreview && !isCurrentPreviewVerified ? t.previewRequiredError : undefined
+                    }
                     onClick={handleAddDraft}
                   >
                     + {t.addDraft}
@@ -1059,12 +1124,18 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
                             <span>{getCategoryLabel(props.locale, d.category)}</span>
                           </span>
                           <div style={{ display: 'flex', gap: '4px' }}>
-                            {d.actionType !== 'full' && d.actionType !== 'poi' && (
+                            {(d.actionType === 'skip' || d.actionType === 'mute') && (
                               <button
                                 type="button"
                                 class="icon-btn"
-                                title={t.previewSkip}
-                                onClick={() => props.onPreviewTransition(d.start, d.end)}
+                                title={d.actionType === 'mute' ? t.previewMute : t.previewSkip}
+                                onClick={() =>
+                                  props.onPreviewTransition(
+                                    d.start,
+                                    d.end,
+                                    d.actionType === 'mute' ? 'mute' : 'skip',
+                                  )
+                                }
                               >
                                 ▶
                               </button>

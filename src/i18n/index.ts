@@ -36,7 +36,15 @@ export interface MessageCatalog {
   unmuteNow: string;
   jumpToPoi: string;
   previewSkip: string;
+  previewMute: string;
   previewingNotice: string;
+  previewingMuteNotice: string;
+  previewVerifiedNotice: string;
+  previewGatePending: string;
+  previewGateRunning: string;
+  previewGateVerified: string;
+  previewGateNeedRange: string;
+  previewRequiredError: string;
   recategorizeBtn: string;
   applyCategoryBtn: string;
   markingLiveTitle: string;
@@ -164,7 +172,15 @@ const ZH_CN: MessageCatalog = {
   unmuteNow: '恢复声音',
   jumpToPoi: '空降高能点',
   previewSkip: '试跳',
+  previewMute: '试听静音',
   previewingNotice: '正在试跳预览切点（前 2 秒起播）…',
+  previewingMuteNotice: '正在预览静音切入（前 2 秒起播）…',
+  previewVerifiedNotice: '✓ 试跳预览已完成，现在可加入待提交列表',
+  previewGatePending: '确认前需先完成一次试跳预览（微调时间后需重新预览）',
+  previewGateRunning: '正在播放预览，到达切点后自动解锁确认…',
+  previewGateVerified: '✓ 已完成切点试跳审核，可加入待提交列表',
+  previewGateNeedRange: '请先设置起止时间（长度 ≥ 0.2s）后再试跳预览',
+  previewRequiredError: '请先点击「试跳」完成一次切点预览确认，再加入待提交列表',
   recategorizeBtn: '改分类',
   applyCategoryBtn: '投票改分类',
   markingLiveTitle: '打点中',
@@ -334,7 +350,15 @@ const EN: MessageCatalog = {
   unmuteNow: 'Unmute',
   jumpToPoi: 'Highlight',
   previewSkip: 'Preview',
+  previewMute: 'Preview Mute',
   previewingNotice: 'Previewing cut transition (-2s lead-in)…',
+  previewingMuteNotice: 'Previewing mute transition (-2s lead-in)…',
+  previewVerifiedNotice: '✓ Preview verified — ready to add to queue',
+  previewGatePending: 'Run a transition preview before confirming (editing resets check)',
+  previewGateRunning: 'Previewing — unlocks automatically once cut triggers…',
+  previewGateVerified: '✓ Transition preview verified — ready to queue',
+  previewGateNeedRange: 'Set a valid start/end range (>= 0.2s) to preview',
+  previewRequiredError: 'Please run and complete a transition preview before adding to queue',
   recategorizeBtn: 'Category',
   applyCategoryBtn: 'Vote Category',
   markingLiveTitle: 'Marking',

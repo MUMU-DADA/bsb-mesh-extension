@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PlaybackEngine } from '../src/core/playback-engine';
+import { makePreviewKey, PlaybackEngine } from '../src/core/playback-engine';
 import type { SkipSegment } from '../src/core/types';
 
 function seg(overrides: Partial<SkipSegment>): SkipSegment {
@@ -154,14 +154,58 @@ describe('PlaybackEngine state machine', () => {
     expect(engine.getVisibleSegments().map((s) => s.UUID)).toEqual(['ch', 's2']);
 
     // Preview transition arms lead-in at start - 2s and simulates jump at start -> end
-    const leadIn = engine.armPreviewTransition(50, 65);
+    const leadIn = engine.armPreviewTransition(50, 65, 'skip');
     expect(leadIn).toBe(48);
     expect(engine.getNextActionBoundary(48)).toBe(50);
     const beforeCut = engine.tick(49, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
     expect(beforeCut.seekTo).toBeUndefined();
+    expect(beforeCut.previewCompleted).toBeUndefined();
     const atCut = engine.tick(50.1, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
     expect(atCut.seekTo).toBe(65);
     expect(atCut.previewJumped).toBe(true);
+    expect(atCut.previewCompleted?.key).toBe(makePreviewKey('skip', 50, 65));
+  });
+
+  it('supports mute transition preview, completion receipt, and clean mute restoration', () => {
+    const engine = new PlaybackEngine();
+    const leadIn = engine.armPreviewTransition(20.5, 25.25, 'mute');
+    expect(leadIn).toBe(18.5);
+    expect(engine.getNextActionBoundary(18.5)).toBe(20.5);
+
+    // Before start: still unmuted, not completed yet
+    const pre = engine.tick(19.5, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
+    expect(pre.desiredMuted).toBeUndefined();
+    expect(pre.previewCompleted).toBeUndefined();
+
+    // Entering mute range engages mute and marks preview verified immediately
+    const enter = engine.tick(20.55, {
+      isAdPlaying: false,
+      currentlyMuted: false,
+      videoDuration: 100,
+    });
+    expect(enter.desiredMuted).toBe(true);
+    expect(enter.previewCompleted?.key).toBe(makePreviewKey('mute', 20.5, 25.25));
+
+    // Next boundary while inside mute preview is mute end
+    expect(engine.getNextActionBoundary(21.0)).toBe(25.25);
+
+    // Passing end restores user's original unmuted state
+    const exit = engine.tick(25.25, {
+      isAdPlaying: false,
+      currentlyMuted: true,
+      videoDuration: 100,
+    });
+    expect(exit.desiredMuted).toBe(false);
+
+    // Starting a preview at 0s triggers immediately and cancelling restores mute if active
+    expect(engine.armPreviewTransition(0, 12.5, 'skip')).toBe(0);
+    const zeroHit = engine.tick(0, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
+    expect(zeroHit.seekTo).toBe(12.5);
+    expect(zeroHit.previewCompleted?.key).toBe(makePreviewKey('skip', 0, 12.5));
+
+    engine.armPreviewTransition(30, 40, 'mute');
+    engine.tick(31, { isAdPlaying: false, currentlyMuted: false, videoDuration: 100 });
+    expect(engine.clearPreviewTransition()).toBe(false);
   });
 
   it('computes exact upcoming lookahead boundaries and tight 40ms skip accuracy', () => {
