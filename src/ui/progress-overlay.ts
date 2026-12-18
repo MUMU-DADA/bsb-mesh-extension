@@ -1,13 +1,16 @@
 import { formatTime, getCategoryColor } from '../core/categories';
 import type { DraftSegment, SegmentCategory, SkipSegment } from '../core/types';
 
-const OVERLAY_ID = 'bsb-mesh-progress-overlay';
+/** Marks our layer inside a progress bar. An attribute, not an ID: a player can have two bars. */
+const MARKS_ATTR = 'data-bsb-mesh-marks';
+const MARKS_SELECTOR = `[${MARKS_ATTR}]`;
 const NET_DURATION_ID = 'bsb-mesh-net-duration';
 
 /**
- * Renders non-interactive colored segment bands onto a player's progress track.
- * - Sorts segments longest-first so shorter overlapping segments always render on top.
- * - Uses `pointer-events: none` so native scrubbing and thumbnails remain completely unaffected.
+ * Draws the segments as coloured bands onto one of a player's progress bars (the full one, or the
+ * thin one some players show while their controls are hidden).
+ * - Longest first, so a short segment inside a long one stays visible on top.
+ * - `pointer-events: none`: dragging and thumbnails of the site's bar are not touched.
  */
 export function renderProgressBarOverlay(
   host: HTMLElement | null,
@@ -20,7 +23,7 @@ export function renderProgressBarOverlay(
   customColors?: Readonly<Partial<Record<SegmentCategory, string>>>,
 ): void {
   if (!host) return;
-  let container = host.querySelector<HTMLDivElement>(`#${OVERLAY_ID}`);
+  let container = host.querySelector<HTMLDivElement>(MARKS_SELECTOR);
 
   if (!enabled || !Number.isFinite(duration) || duration <= 0) {
     container?.remove();
@@ -33,7 +36,7 @@ export function renderProgressBarOverlay(
       host.style.position = 'relative';
     }
     container = document.createElement('div');
-    container.id = OVERLAY_ID;
+    container.setAttribute(MARKS_ATTR, '');
     container.style.cssText =
       'position:absolute;inset:0;pointer-events:none;z-index:38;overflow:visible;border-radius:inherit;';
     host.appendChild(container);
@@ -73,7 +76,7 @@ export function renderProgressBarOverlay(
     if (seg.actionType === 'chapter') {
       bar.style.cssText = `position:absolute;top:0;bottom:0;left:${startPct.toFixed(3)}%;width:2px;background:${color};opacity:0.9;z-index:2;`;
     } else if (seg.actionType === 'mute') {
-      bar.style.cssText = `position:absolute;top:0;bottom:0;left:${startPct.toFixed(3)}%;width:${widthPct.toFixed(3)}%;background:repeating-linear-gradient(45deg,${color},${color} 3px,rgba(15,23,42,0.55) 3px,rgba(15,23,42,0.55) 6px);opacity:0.9;z-index:4;border-radius:1px;`;
+      bar.style.cssText = `position:absolute;top:0;bottom:0;left:${startPct.toFixed(3)}%;width:${widthPct.toFixed(3)}%;background:repeating-linear-gradient(45deg,${color},${color} 3px,rgba(13,14,16,0.55) 3px,rgba(13,14,16,0.55) 6px);opacity:0.9;z-index:4;border-radius:1px;`;
     } else {
       bar.style.cssText = `position:absolute;top:0;bottom:0;left:${startPct.toFixed(3)}%;width:${widthPct.toFixed(3)}%;background:${color};opacity:0.86;z-index:3;border-radius:1px;`;
     }
@@ -100,7 +103,7 @@ export function renderProgressBarOverlay(
     const startPct = Math.max(0, Math.min(100, (lo / duration) * 100));
     const widthPct = Math.max(0.45, ((hi - lo) / duration) * 100);
     const active = document.createElement('div');
-    active.style.cssText = `position:absolute;top:-2px;bottom:-2px;left:${startPct.toFixed(3)}%;width:${widthPct.toFixed(3)}%;background:rgba(244,63,94,0.72);border:1px solid #fff;box-sizing:border-box;z-index:7;border-radius:2px;`;
+    active.style.cssText = `position:absolute;top:-2px;bottom:-2px;left:${startPct.toFixed(3)}%;width:${widthPct.toFixed(3)}%;background:rgba(240,88,90,0.75);border:1px solid #fff;box-sizing:border-box;z-index:7;border-radius:2px;`;
     frag.appendChild(active);
   }
 
@@ -108,18 +111,24 @@ export function renderProgressBarOverlay(
 }
 
 export function clearProgressBarOverlay(host: HTMLElement | null): void {
-  host?.querySelector(`#${OVERLAY_ID}`)?.remove();
+  host?.querySelector(MARKS_SELECTOR)?.remove();
+}
+
+/** Is our layer still in this bar? Players rebuild their bars now and then. */
+export function hasProgressBarOverlay(host: HTMLElement | null): boolean {
+  return Boolean(host?.querySelector(MARKS_SELECTOR));
 }
 
 /**
- * Displays the net video duration (total minus auto-skipped segments) right next to the
- * host player's native duration text, matching SponsorBlock / BilibiliSponsorBlock UX.
+ * Shows, next to the player's own duration, how long the video is without what gets skipped.
+ * `tip` is the text shown when the mouse rests on it.
  */
 export function syncNetDurationBadge(
   durationEl: HTMLElement | null,
   netDuration: number,
   autoSkippedSeconds: number,
   enabled: boolean,
+  tip: string,
 ): void {
   if (!durationEl || !durationEl.parentElement) return;
   const parent = durationEl.parentElement;
@@ -134,12 +143,12 @@ export function syncNetDurationBadge(
     badge = document.createElement('span');
     badge.id = NET_DURATION_ID;
     badge.style.cssText =
-      'margin-left:4px;font-size:0.9em;opacity:0.78;color:#6ee7b7;font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap;';
+      'margin-left:4px;font-size:0.9em;opacity:0.85;color:#8be39b;font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap;';
     durationEl.insertAdjacentElement('afterend', badge);
   }
 
   badge.textContent = `(${formatTime(netDuration)})`;
-  badge.title = `bsb-mesh: -${formatTime(autoSkippedSeconds)}`;
+  badge.title = tip;
 }
 
 export function clearNetDurationBadge(durationEl: HTMLElement | null): void {

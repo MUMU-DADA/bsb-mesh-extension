@@ -1,7 +1,8 @@
 /**
  * Core protocol and domain types aligned with bsb-mesh server contracts
- * (see bsb-mesh: src/sites.rs, src/api/bsb.rs, src/api/fed.rs, src/api/telemetry.rs).
+ * (see bsb-mesh: src/sites.rs, src/api/mesh.rs, src/api/statements.rs).
  */
+import type { AvatarBody } from './avatar';
 
 export const BUILTIN_SERVICES = ['Bilibili', 'YouTube'] as const;
 export type BuiltinServiceName = (typeof BUILTIN_SERVICES)[number];
@@ -75,82 +76,64 @@ export interface LockCategoryItem {
   actionTypes?: ActionType[];
 }
 
-export interface ServiceCapability {
-  name: ServiceName;
-  enabled: boolean;
-  usesCid: boolean;
-  categories: SegmentCategory[];
-  actionTypes: ActionType[];
+/** One address clients can use, from `GET /mesh/v1/nodes`. */
+export interface MeshNodeListingEntry {
+  url: string;
+  /**
+   * An anchor node declared this address. If false, only community nodes vouch for it, and a
+   * community node may answer as it likes: such an address is only used if the user chose so.
+   */
+  by_anchor: boolean;
+  last_ok_ms?: number;
+  sites?: ServiceName[];
+  version?: string;
+  nodes?: Array<{ name?: string; node_pubkey?: string; is_anchor?: boolean }>;
 }
 
-/** Response from `GET /api/capabilities`. */
-export interface NodeCapabilities {
-  apiVersion: number;
-  role: string;
-  isAnchor: boolean;
-  readOnly: boolean;
-  writePolicy: 'disabled' | 'local' | (string & {});
-  dataSource: string;
-  supportedServices: ServiceName[];
-  enabledServices: ServiceName[];
-  configuredServices: ServiceName[];
-  services: ServiceCapability[];
+/** Response from `GET /mesh/v1/nodes`. */
+export interface MeshNodeListing {
+  network_id: string;
+  checked_every_secs?: number;
+  nodes: MeshNodeListingEntry[];
 }
 
-/** Subset of `GET /fed/v1/network` consumed by the extension's mesh router. */
-export interface FedNetworkSnapshot {
-  self_node: {
-    protocol: string;
-    version: string;
-    node_pubkey: string;
-    node_name: string;
-    public_url: string;
-    genesis_hash: string;
-    network_id: string;
-    supported_services: ServiceName[];
-    enabled_services: ServiceName[];
-  };
-  reconcile?: {
-    root_xor_hash: string;
-    global_root_xor: string;
-    site_roots_xor: Record<string, string>;
-  };
-  security?: {
-    adaptive_pow_active: boolean;
+/** Subset of `GET /mesh/v1/network` consumed by the extension. */
+export interface MeshNetworkSnapshot {
+  protocol: string;
+  version: string;
+  network_id: string;
+  genesis_hash: string;
+  node_pubkey: string;
+  node_name: string;
+  established: boolean;
+  rules_supported?: boolean;
+  enabled_services: ServiceName[];
+  pow?: {
     effective_submit_pow_bits: number;
     effective_vote_pow_bits: number;
-  };
-  peers: {
-    total: number;
-    healthy: number;
-    list: FedPeerEntry[];
-  };
-  trust: {
-    rules_version: number;
-    established: boolean;
-    self_is_anchor: boolean;
-    bridge_counts_in_full: boolean;
+    profile_pow_bits: number;
+    /** For signed statements (introduction, picture); nodes before 0.1.6 do not say. */
+    statement_pow_bits?: number;
+    adaptive_pow_active?: boolean;
   };
 }
 
-export interface FedPeerEntry {
-  url: string;
-  pinned: boolean;
-  state: 'healthy' | 'degraded' | 'quarantined' | 'pending' | (string & {});
-  node_pubkey: string | null;
-  node_name: string;
-  genesis_match: boolean | null;
-  lag_events: number;
-  rtt_ms: number | null;
-  fail_count: number;
-  bad_score: number;
+/** Subset of `GET /fed/v1/info`, only read when the user asks to compare the nodes' data. */
+export interface NodeRootSample {
+  network_id: string;
+  global_root_xor: string;
+  site_roots_xor: Record<string, string>;
 }
 
 export interface MeshNodeRecord {
   url: string;
-  source: 'seed' | 'discovered' | 'custom';
+  /** Built in, entered by the user, or taken from a node's list of addresses. */
+  source: 'seed' | 'listed' | 'custom';
+  /** Vouched for by an anchor node (always true for built-in addresses). */
+  byAnchor: boolean;
   nodePubkey?: string;
   nodeName?: string;
+  version?: string;
   networkId?: string;
   genesisHash?: string;
   established: boolean;
@@ -158,13 +141,24 @@ export interface MeshNodeRecord {
   enabledServices: ServiceName[];
   submitPowBits: number;
   votePowBits: number;
+  profilePowBits: number;
+  /** For signed statements; missing in records stored by earlier versions. */
+  statementPowBits?: number;
   siteRootsXor?: Record<string, string>;
   globalRootXor?: string;
   lagEvents: number;
+  /** Smoothed response time of the requests the user's videos needed; null before the first. */
   rttMs: number | null;
   consecutiveFailures: number;
   lastCheckedAt: number;
+  /** When the node last answered about itself (`/mesh/v1/network`); 0 = never. */
+  probedAt: number;
   cooldownUntil: number;
+  /**
+   * Firefox only: the permission for this node's site is missing, so requests to it would carry
+   * the installation's own address. Such a node is not used until the user grants the permission.
+   */
+  noAccess?: boolean;
 }
 
 export interface MediaContext {
@@ -174,6 +168,11 @@ export interface MediaContext {
   url: string;
   isLive?: boolean;
   partIndex?: number;
+  /**
+   * `videoId` is only what the address says and not a name segments are stored under (a bangumi
+   * episode): the adapter has to find the real one before the network is asked about anything.
+   */
+  provisional?: boolean;
 }
 
 export interface UserInfoResponse {
@@ -189,6 +188,14 @@ export interface UserInfoResponse {
   reputation?: number;
   vip?: boolean;
   lastSegmentID?: string | null;
+  /** The key's one-line introduction, as the network shows it; empty: none. */
+  bio?: string;
+  /** The key's picture, as the network shows it. */
+  avatar?: AvatarBody | null;
+  /** Anchor nodes that hide this key's introduction and picture. */
+  hiddenBy?: string[];
+  /** The key's owner switched it off for the whole network. */
+  deactivated?: boolean;
 }
 
 export interface ConsensusNodeSample {

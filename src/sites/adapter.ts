@@ -63,10 +63,12 @@ export interface SiteAdapter {
   extractMediaContext(url: URL, doc?: Document): MediaContext | null;
 
   /**
-   * Optional asynchronous refinement (e.g. resolving Bilibili multi-part `cid`
-   * after SPA navigation without reloading the document).
+   * Optional asynchronous refinement (e.g. resolving Bilibili multi-part `cid` after SPA
+   * navigation without reloading the document, or the BV number of a bangumi episode).
+   * `null`: the page's video cannot be named in the way segments are stored, so the network is
+   * not asked and nothing is shown.
    */
-  resolveMediaContext?(base: MediaContext, doc: Document): Promise<MediaContext>;
+  resolveMediaContext?(base: MediaContext, doc: Document): Promise<MediaContext | null>;
 
   /** Returns true when a platform pre-roll/mid-roll ad is playing (skip engine must pause). */
   isAdPlaying(doc: Document): boolean;
@@ -79,6 +81,12 @@ export interface SiteAdapter {
 
   /** Locates the progress bar track where colored segment overlays are rendered. */
   findProgressBarHost(doc: Document): HTMLElement | null;
+
+  /**
+   * Locates the thin progress bar a player shows while its controls are hidden, if it has one.
+   * The segments are drawn there as well: it is what the user sees most of the time.
+   */
+  findMiniProgressBarHost?(doc: Document): HTMLElement | null;
 
   /** Locates the wider seekbar hit-area element for hover tooltip tracking. */
   findProgressHoverTarget?(doc: Document): HTMLElement | null;

@@ -7,6 +7,7 @@ import {
   formatDefaultDisplayName,
   generateMasterSeedHex,
   MAX_DISPLAY_PROFILE_POW_BITS,
+  nextProfileRev,
   parseMasterSeedHex,
   resolveEffectiveDisplayName,
   type NativeHybridKeypair,
@@ -14,51 +15,134 @@ import {
   type NativeSegmentVotePayload,
   type SignedEventV2,
 } from '../core/crypto';
-import { MAINNET_PROFILE } from '../core/networks';
-import type { LocalStats, MeshNodeRecord, SegmentCategory } from '../core/types';
 import {
-  fetchFedNetwork,
+  dismissAnnouncement,
+  emptyAnnouncementState,
+  parseAnnouncements,
+  pruneAnnouncementState,
+  readAnnouncementState,
+  unreadAnnouncements,
+  type AnnouncementLevel,
+  type AnnouncementState,
+} from '../core/announcements';
+import { decodeAvatar, isNoAvatar, NO_AVATAR } from '../core/avatar';
+import { setClientMarkAllowed } from '../core/client-mark';
+import { MAINNET_PROFILE } from '../core/networks';
+import { hasHostAccess, isFirefoxFamily, maySendTechnicalData } from '../core/platform';
+import { getMessages, type MessageCatalog } from '../i18n';
+import {
+  buildSignedStatementV1,
+  checkBio,
+  tidyBio,
+  type StatementBody,
+} from '../core/statements';
+import type { LocalStats, MeshNodeRecord, SegmentCategory, ServiceName } from '../core/types';
+import {
+  activeIdentity,
+  addIdentity,
+  emptyKeyring,
+  findIdentity,
+  isFull,
+  markRetired,
+  MAX_IDENTITIES,
+  removeIdentity,
+  retiredAfter,
+  sortedForDisplay,
+  switchIdentity,
+  updateIdentity,
+  usableIdentities,
+  type KeptIdentity,
+  type Keyring,
+} from '../storage/keyring';
+import {
   fetchLockCategoriesByHash,
   fetchLockReasons,
-  fetchNodeCapabilities,
-  fetchRemoteProfileState,
-  fetchSkipSegmentsByHash,
+  fetchMeshNetwork,
+  fetchAnnouncements,
+  fetchNodeListing,
+  fetchNodeRoots,
+  fetchSegmentsByHash,
   fetchUserInfoByKeyId,
-  postFedEvents,
-  postFedProfiles,
-  reportViewedSegment,
+  postMeshEvents,
+  postMeshProfiles,
+  postMeshStatements,
+  reportSkippedSegment,
 } from '../mesh/protocol';
 import {
-  applyProbeSnapshot,
+  applyNetworkSnapshot,
   createSeedNodeRecord,
   evaluateRootConsensus,
+  LISTING_MAX_AGE_MS,
+  mergeNodeListing,
   normalizeNodeUrl,
+  isVouchedFor,
   rankNodesForRequest,
   recordNodeFailure,
+  recordNodeSuccess,
+  SNAPSHOT_MAX_AGE_MS,
+  type RouteIntent,
 } from '../mesh/router';
 import type {
+  AnnouncementsResponse,
   BasicActionResponse,
+  ExportKeyResponse,
+  IdentityListResponse,
+  ImportIdentityResponse,
   ConsensusResponse,
   ExtensionRequest,
   FetchSegmentsResponse,
+  LockReasonsResponse,
   MeshStatusResponse,
   NativeIdentityResponse,
   SubmitSegmentsResponse,
   VoteSegmentResponse,
 } from '../messaging/protocol';
+import { answerWith, askTab } from '../messaging/channel';
+import {
+  closeStorageToPageScripts,
+  readIdentityRecord,
+  readKeyringRecord,
+  removeIdentityRecord,
+  writeIdentityRecord,
+  writeKeyringRecord,
+} from '../storage/identity-store';
 import {
   createDefaultLocalStats,
   createDefaultSettings,
+  LEGACY_IDENTITY_FIELDS,
   mergeSettingsWithDefaults,
+  NETWORK_SETTING_FIELDS,
+  readStoredIdentity,
+  freshIdentity,
   STORAGE_KEYS,
   type ExtensionSettings,
   type MeshPoolState,
+  type PersistedVideoDrafts,
+  type StoredIdentity,
 } from '../storage/schema';
 
-const DISCOVERY_ALARM = 'bsb-mesh-pool-discovery';
 const SEGMENT_CACHE_TTL_MS = 90_000;
 const SEGMENT_CACHE_MAX_ENTRIES = 120;
 const MAX_VOTE_REV = 32;
+const MAX_PERSISTED_DRAFT_VIDEOS = 40;
+const DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * What a script in a video page may ask of the background worker. Everything else (the identity,
+ * where requests go, resetting) is for the extension's own pages only: a page script runs next to
+ * a website, and must not be able to do more than its job needs.
+ */
+const PAGE_SCRIPT_MESSAGES: ReadonlySet<ExtensionRequest['type']> = new Set([
+  'GET_SETTINGS',
+  'SAVE_SETTINGS',
+  'RECORD_LOCAL_SKIP',
+  'FETCH_SEGMENTS',
+  'FETCH_LOCK_REASONS',
+  'SUBMIT_SEGMENTS',
+  'VOTE_SEGMENT',
+  'LOAD_DRAFTS',
+  'SAVE_DRAFTS',
+]);
 
 interface CachedSegmentPayload {
   expiresAt: number;
@@ -67,9 +151,17 @@ interface CachedSegmentPayload {
 
 const segmentCache = new Map<string, CachedSegmentPayload>();
 const inFlightSegmentQueries = new Map<string, Promise<FetchSegmentsResponse>>();
-let discoveryInFlight: Promise<MeshPoolState> | null = null;
+let listingInFlight: Promise<MeshPoolState> | null = null;
+let announcementsInFlight: Promise<AnnouncementState> | null = null;
+/** While the popup or the settings page is looked at, announcements older than this are asked for again. */
+const ANNOUNCEMENTS_MAX_AGE_MS = 30 * 60_000;
 let cachedKeypair: NativeHybridKeypair | null = null;
 const defaultProfileClaimInFlight = new Set<string>();
+
+/** Is the sender one of the extension's own pages (options, popup), and not a script in a website? */
+function isOwnPage(sender: { url?: string } | undefined): boolean {
+  return Boolean(sender?.url && sender.url.startsWith(browser.runtime.getURL('')));
+}
 
 async function loadSettings(): Promise<ExtensionSettings> {
   const stored = await browser.storage.local.get(STORAGE_KEYS.SETTINGS);
@@ -77,27 +169,197 @@ async function loadSettings(): Promise<ExtensionSettings> {
   return mergeSettingsWithDefaults(raw);
 }
 
+/** The texts of the user's language, for what the worker has to say when something fails. */
+async function texts(): Promise<MessageCatalog> {
+  return getMessages((await loadSettings()).locale);
+}
+
 async function saveSettings(next: ExtensionSettings): Promise<ExtensionSettings> {
   await browser.storage.local.set({ [STORAGE_KEYS.SETTINGS]: next });
+  void tellPagesAboutSettings(next);
   return next;
 }
 
 /**
- * Ensures the browser holds a local Suite-1 (`Ed25519 + ML-DSA-44`) hybrid keypair.
- * The 32-byte master seed never leaves extension storage.
+ * Page scripts are kept out of the extension's storage (`storage/identity-store.ts`), so they are told
+ * when the settings change.
  */
-async function ensureNativeKeypair(): Promise<NativeHybridKeypair> {
-  const settings = await loadSettings();
-  let seed = settings.masterSeedHex ? parseMasterSeedHex(settings.masterSeedHex) : null;
+async function tellPagesAboutSettings(settings: ExtensionSettings): Promise<void> {
+  try {
+    const tabs = await browser.tabs.query({});
+    await Promise.all(
+      tabs.map((tab) =>
+        tab.id === undefined
+          ? undefined
+          : askTab(tab.id, { type: 'SETTINGS_CHANGED', settings }).catch(() => undefined),
+      ),
+    );
+  } catch {
+    // No page is listening.
+  }
+}
+
+/**
+ * The single identity of versions before the list of identities: in a place of its own, or (up to
+ * 0.6.0) inside the settings, from where it is moved out the first time it is read.
+ */
+async function loadLegacyIdentity(): Promise<StoredIdentity> {
+  const own = await readIdentityRecord();
+  const stored = await browser.storage.local.get(STORAGE_KEYS.SETTINGS);
+  const settings = stored[STORAGE_KEYS.SETTINGS] as Record<string, unknown> | undefined;
+  const hasLegacy = Boolean(settings && LEGACY_IDENTITY_FIELDS.some((f) => f in settings));
+  if (!hasLegacy || !settings) {
+    return readStoredIdentity(own);
+  }
+  const cleaned = { ...settings };
+  for (const field of LEGACY_IDENTITY_FIELDS) delete cleaned[field];
+  if (own?.masterSeedHex) {
+    await browser.storage.local.set({ [STORAGE_KEYS.SETTINGS]: cleaned });
+    return readStoredIdentity(own);
+  }
+  const moved = readStoredIdentity(settings as Partial<StoredIdentity>);
+  // First into its new place, then out of the settings.
+  await writeIdentityRecord(moved);
+  await browser.storage.local.set({ [STORAGE_KEYS.SETTINGS]: cleaned });
+  return moved;
+}
+
+/**
+ * The identities this browser holds (`storage/keyring.ts`), read from where they are kept. An
+ * identity of a version before the list becomes its first entry; only once the list is written is
+ * the old record removed. Only ever called in a turn of its own (`inKeyringTurn`): reading can
+ * move the record to another place, which must not cross a change.
+ */
+async function readOrMigrateKeyring(): Promise<Keyring> {
+  const kept = await readKeyringRecord();
+  if (kept) {
+    return kept;
+  }
+  const legacy = await loadLegacyIdentity();
+  const seed = legacy.masterSeedHex ? parseMasterSeedHex(legacy.masterSeedHex) : null;
   if (!seed) {
-    seed = generateMasterSeedHex();
-    await saveSettings({ ...settings, masterSeedHex: seed, displayProfileRev: 0 });
+    return emptyKeyring();
   }
-  if (cachedKeypair && cachedKeypair.masterSeedHex === seed) {
-    return cachedKeypair;
+  const list = addIdentity(
+    emptyKeyring(),
+    { ...legacy, masterSeedHex: seed },
+    deriveNativeKeypair(seed).keyId,
+    Date.now(),
+  );
+  if (!list) {
+    return emptyKeyring();
   }
-  cachedKeypair = deriveNativeKeypair(seed);
-  return cachedKeypair;
+  await moveRememberedVotesTo(list.identities[0]!.keyId);
+  await writeKeyringRecord(list);
+  await removeIdentityRecord();
+  return list;
+}
+
+/**
+ * Everything that reads or changes the list takes its turn here, one after another. Without it,
+ * two things happening at once (a node's answer about one identity arriving while the user
+ * switches to another) could each write the list they had read, and one change would be lost.
+ */
+let keyringTurns: Promise<unknown> = Promise.resolve();
+function inKeyringTurn<T>(work: () => Promise<T>): Promise<T> {
+  const run = keyringTurns.then(work);
+  keyringTurns = run.catch(() => undefined);
+  return run;
+}
+
+function loadKeyring(): Promise<Keyring> {
+  return inKeyringTurn(readOrMigrateKeyring);
+}
+
+/**
+ * One change to the list: read, change, write, with nothing in between. `change` answers with the
+ * new list (`null`: nothing to write) and whatever the caller wants to know. It must not wait for
+ * anything, and must not ask for the list itself.
+ */
+function changeKeyring<T>(change: (list: Keyring) => [Keyring | null, T]): Promise<T> {
+  return inKeyringTurn(async () => {
+    const [next, result] = change(await readOrMigrateKeyring());
+    if (next) {
+      await writeKeyringRecord(next);
+    }
+    return result;
+  });
+}
+
+/**
+ * Keeps what changed about ONE identity (its name, picture, revisions…), named by its key ID:
+ * by the time a node has answered, another identity may be the one in use.
+ */
+function patchIdentity(
+  keyId: string,
+  change: (latest: KeptIdentity) => Partial<StoredIdentity>,
+): Promise<void> {
+  return changeKeyring((list) => {
+    const latest = findIdentity(list, keyId);
+    return [
+      latest ? updateIdentity(list, keyId, { ...latest, ...change(latest) }) : null,
+      undefined,
+    ];
+  });
+}
+
+/** A brand-new identity, added to the list and put in use. `null`: the list is full. */
+function withNewIdentity(list: Keyring): Keyring | null {
+  const seed = generateMasterSeedHex();
+  const kp = deriveNativeKeypair(seed);
+  const next = addIdentity(list, freshIdentity(seed), kp.keyId, Date.now());
+  if (next) {
+    cachedKeypair = kp;
+  }
+  return next;
+}
+
+/**
+ * Firefox: which of the nodes may be used without telling users apart (`core/platform.ts`), and
+ * whether the user agreed to technical data. Checked whenever the nodes are read, because the user
+ * can grant and take back both at any time.
+ */
+async function markAccess(nodes: MeshNodeRecord[]): Promise<MeshNodeRecord[]> {
+  if (!isFirefoxFamily()) return nodes;
+  setClientMarkAllowed(await maySendTechnicalData());
+  return Promise.all(
+    nodes.map(async (node) => ({ ...node, noAccess: !(await hasHostAccess(node.url)) })),
+  );
+}
+
+/**
+ * The identity in use and its Suite-1 (`Ed25519 + ML-DSA-44`) hybrid keypair, from one look at the
+ * list. If nothing is in use, the most recently used identity that can be is put in use, or a
+ * first one is made. The 32-byte master seed never leaves extension storage.
+ */
+async function ensureIdentity(): Promise<{ identity: KeptIdentity; kp: NativeHybridKeypair }> {
+  let identity = activeIdentity(await loadKeyring());
+  if (!identity) {
+    identity = await changeKeyring((list): [Keyring | null, KeptIdentity | null] => {
+      const inUse = activeIdentity(list);
+      if (inUse) {
+        // Somebody else was faster.
+        return [null, inUse];
+      }
+      const fallback = usableIdentities(list).sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
+      const next = fallback
+        ? switchIdentity(list, fallback.keyId, Date.now())
+        : withNewIdentity(list);
+      return [next, next ? activeIdentity(next) : null];
+    });
+    if (!identity) {
+      throw new Error((await texts()).errors.listFull);
+    }
+  }
+  const seed = identity.masterSeedHex!;
+  if (!cachedKeypair || cachedKeypair.masterSeedHex !== seed) {
+    cachedKeypair = deriveNativeKeypair(seed);
+  }
+  return { identity, kp: cachedKeypair };
+}
+
+async function ensureNativeKeypair(): Promise<NativeHybridKeypair> {
+  return (await ensureIdentity()).kp;
 }
 
 async function allocateVoteRev(keyId: string, targetUuid: string): Promise<number> {
@@ -106,7 +368,7 @@ async function allocateVoteRev(keyId: string, targetUuid: string): Promise<numbe
   const mapKey = `${keyId}:${targetUuid}`;
   const current = map[mapKey] ?? 0;
   if (current >= MAX_VOTE_REV) {
-    throw new Error(`Maximum vote revision limit (${MAX_VOTE_REV}) reached for this segment`);
+    throw new Error((await texts()).errors.voteLimit);
   }
   const nextRev = current + 1;
   map[mapKey] = nextRev;
@@ -116,22 +378,46 @@ async function allocateVoteRev(keyId: string, targetUuid: string): Promise<numbe
 
 const MAX_STORED_USER_VOTES = 500;
 
+/**
+ * A remembered vote belongs to the identity that cast it: after switching to another identity the
+ * player must not show the first one's votes as "yours".
+ */
+const voteKey = (keyId: string, uuid: string) => `${keyId}:${uuid}`;
+
 async function loadUserVotesMap(): Promise<Record<string, 'up' | 'down'>> {
   const stored = await browser.storage.local.get(STORAGE_KEYS.USER_VOTES);
   const raw = stored[STORAGE_KEYS.USER_VOTES] as Record<string, 'up' | 'down'> | undefined;
   return raw && typeof raw === 'object' ? { ...raw } : {};
 }
 
+/**
+ * Votes remembered before there was a list of identities (kept under the segment's ID alone) were
+ * cast by the only identity there was: they are moved under its name.
+ */
+async function moveRememberedVotesTo(keyId: string): Promise<void> {
+  const map = await loadUserVotesMap();
+  if (!Object.keys(map).some((key) => !key.includes(':'))) return;
+  const next: Record<string, 'up' | 'down'> = {};
+  for (const [key, vote] of Object.entries(map)) {
+    next[key.includes(':') ? key : voteKey(keyId, key)] = vote;
+  }
+  await browser.storage.local.set({ [STORAGE_KEYS.USER_VOTES]: next });
+}
+
 async function persistUserVote(
+  keyId: string,
   uuid: string,
   voteType: 'up' | 'down' | 'undo' | 'category',
 ): Promise<'up' | 'down' | null | undefined> {
   if (voteType === 'category') return undefined;
   const map = await loadUserVotesMap();
+  const mapKey = voteKey(keyId, uuid);
   if (voteType === 'undo') {
-    delete map[uuid];
+    delete map[mapKey];
   } else {
-    map[uuid] = voteType;
+    // Put at the end again, so that the oldest are the ones dropped.
+    delete map[mapKey];
+    map[mapKey] = voteType;
     const keys = Object.keys(map);
     if (keys.length > MAX_STORED_USER_VOTES) {
       for (const oldKey of keys.slice(0, keys.length - MAX_STORED_USER_VOTES)) {
@@ -145,11 +431,13 @@ async function persistUserVote(
 
 function pickUserVotesForSegments(
   allVotes: Record<string, 'up' | 'down'>,
+  keyId: string | null,
   uuids: readonly string[],
 ): Record<string, 'up' | 'down'> {
   const picked: Record<string, 'up' | 'down'> = {};
+  if (!keyId) return picked;
   for (const uuid of uuids) {
-    const v = allVotes[uuid];
+    const v = allVotes[voteKey(keyId, uuid)];
     if (v === 'up' || v === 'down') {
       picked[uuid] = v;
     }
@@ -178,6 +466,39 @@ async function recordLocalSkip(savedSeconds: number): Promise<LocalStats> {
   return next;
 }
 
+type DraftMap = Record<string, PersistedVideoDrafts>;
+
+async function loadDraftMap(): Promise<DraftMap> {
+  const stored = await browser.storage.local.get(STORAGE_KEYS.DRAFTS);
+  return (stored[STORAGE_KEYS.DRAFTS] as DraftMap | undefined) ?? {};
+}
+
+/** Unsent segments of one video, kept for the page script (which has no storage of its own). */
+async function loadDrafts(key: string): Promise<PersistedVideoDrafts | null> {
+  const saved = (await loadDraftMap())[key];
+  return saved && Date.now() - saved.updatedAt <= DRAFT_TTL_MS ? saved : null;
+}
+
+async function saveDrafts(key: string, value: PersistedVideoDrafts | null): Promise<void> {
+  const map = await loadDraftMap();
+  const now = Date.now();
+  for (const k of Object.keys(map)) {
+    if (!map[k] || now - map[k]!.updatedAt > DRAFT_TTL_MS) {
+      delete map[k];
+    }
+  }
+  if (!value || (value.drafts.length === 0 && value.pendingMarkStart === null)) {
+    delete map[key];
+  } else {
+    map[key] = { drafts: value.drafts, pendingMarkStart: value.pendingMarkStart, updatedAt: now };
+    const entries = Object.entries(map).sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+    for (const [oldKey] of entries.slice(MAX_PERSISTED_DRAFT_VIDEOS)) {
+      delete map[oldKey];
+    }
+  }
+  await browser.storage.local.set({ [STORAGE_KEYS.DRAFTS]: map });
+}
+
 async function loadPool(settings: ExtensionSettings): Promise<MeshPoolState> {
   const stored = await browser.storage.local.get(STORAGE_KEYS.MESH_POOL);
   const raw = stored[STORAGE_KEYS.MESH_POOL] as MeshPoolState | undefined;
@@ -204,7 +525,7 @@ async function loadPool(settings: ExtensionSettings): Promise<MeshPoolState> {
   }
 
   return {
-    nodes: [...byUrl.values()],
+    nodes: await markAccess([...byUrl.values()]),
     lastDiscoveryAt: raw?.lastDiscoveryAt ?? 0,
   };
 }
@@ -220,78 +541,243 @@ async function updateNodeInPool(updated: MeshNodeRecord): Promise<void> {
   await savePool({ ...pool, nodes });
 }
 
-async function refreshMeshPoolInternal(): Promise<MeshPoolState> {
+function rank(
+  pool: MeshPoolState,
+  settings: ExtensionSettings,
+  service: ServiceName | undefined,
+  intent: RouteIntent,
+): MeshNodeRecord[] {
+  return rankNodesForRequest(pool.nodes, {
+    service,
+    intent,
+    expectedNetworkId: settings.activeNetwork.networkId || undefined,
+    pinnedNodeUrl: settings.pinnedNodeUrl,
+    allowCommunity: settings.useCommunityNodes,
+  });
+}
+
+/**
+ * Asks one node that is known for the addresses clients can use, and takes the list over. The
+ * first known node that answers for the right network is enough; the others are only asked if it
+ * does not. This is the only thing the extension asks the network without a video needing it,
+ * and the answer comes from the edge cache.
+ */
+async function refreshNodeListingInternal(): Promise<MeshPoolState> {
   const settings = await loadSettings();
   const pool = await loadPool(settings);
-  const byUrl = new Map<string, MeshNodeRecord>(pool.nodes.map((n) => [n.url, n]));
   const now = Date.now();
-  const discoveredUrls = new Set<string>();
+  const expected = settings.activeNetwork.networkId || undefined;
+  // Addresses that are built in or the user's own come first: the list is taken from those.
+  const askable = rankNodesForRequest(pool.nodes, {
+    intent: 'read',
+    expectedNetworkId: expected,
+    allowCommunity: false,
+  }).sort((a, b) => Number(b.source !== 'listed') - Number(a.source !== 'listed'));
 
-  const probeOne = async (node: MeshNodeRecord): Promise<void> => {
+  let nodes = pool.nodes;
+  let listed = false;
+  for (const candidate of askable.slice(0, 3)) {
     try {
-      const [{ data: networkSnap, rttMs }, capResult] = await Promise.all([
-        fetchFedNetwork(node.url, { timeoutMs: 6_000 }),
-        fetchNodeCapabilities(node.url, { timeoutMs: 6_000 }).catch(() => null),
-      ]);
-      const updated = applyProbeSnapshot(
-        node,
-        networkSnap,
-        capResult?.data ?? null,
-        rttMs,
-        settings.activeNetwork.networkId || undefined,
-        now,
+      const { data, rttMs } = await fetchNodeListing(candidate.url, { timeoutMs: 6_000 });
+      if (expected && data.network_id !== expected) {
+        nodes = nodes.map((n) => (n.url === candidate.url ? recordNodeFailure(n, now) : n));
+        continue;
+      }
+      nodes = await markAccess(
+        mergeNodeListing(nodes, data, now).map((n) =>
+          n.url === candidate.url ? recordNodeSuccess(n, rttMs, now) : n,
+        ),
       );
-      if (!updated) {
-        if (node.source === 'discovered') {
-          byUrl.delete(node.url);
-        } else {
-          byUrl.set(node.url, recordNodeFailure(node, now));
-        }
-        return;
-      }
-      byUrl.set(node.url, updated);
-
-      for (const peer of networkSnap.peers.list) {
-        if (peer.state !== 'healthy' || peer.genesis_match === false) {
-          continue;
-        }
-        const peerUrl = normalizeNodeUrl(peer.url, false);
-        if (peerUrl && !byUrl.has(peerUrl)) {
-          discoveredUrls.add(peerUrl);
-        }
-      }
+      listed = true;
+      break;
     } catch {
-      byUrl.set(node.url, recordNodeFailure(node, now));
+      nodes = nodes.map((n) => (n.url === candidate.url ? recordNodeFailure(n, now) : n));
     }
-  };
-
-  await Promise.all([...byUrl.values()].map(probeOne));
-
-  if (discoveredUrls.size > 0) {
-    const newcomers: MeshNodeRecord[] = [];
-    for (const url of discoveredUrls) {
-      const rec = createSeedNodeRecord(url, 'discovered');
-      byUrl.set(url, rec);
-      newcomers.push(rec);
-    }
-    await Promise.all(newcomers.map(probeOne));
   }
 
   const nextPool: MeshPoolState = {
-    nodes: [...byUrl.values()],
-    lastDiscoveryAt: now,
+    nodes,
+    // A failed attempt is not repeated at once: the next one is due in a tenth of the usual time.
+    lastDiscoveryAt: listed ? now : now - LISTING_MAX_AGE_MS + LISTING_MAX_AGE_MS / 10,
   };
   await savePool(nextPool);
+  if (listed) {
+    // The announcements come along with the list: both from the edge cache, a few times a day.
+    void refreshAnnouncements();
+  }
   return nextPool;
 }
 
-function refreshMeshPool(): Promise<MeshPoolState> {
-  if (!discoveryInFlight) {
-    discoveryInFlight = refreshMeshPoolInternal().finally(() => {
-      discoveryInFlight = null;
+/** What is kept of the network's announcements; nothing if it belongs to another network. */
+async function loadAnnouncements(settings?: ExtensionSettings): Promise<AnnouncementState> {
+  const networkId = (settings ?? (await loadSettings())).activeNetwork.networkId;
+  const stored = await browser.storage.local.get(STORAGE_KEYS.ANNOUNCEMENTS);
+  const raw = stored[STORAGE_KEYS.ANNOUNCEMENTS] as
+    | (Partial<AnnouncementState> & { networkId?: string })
+    | undefined;
+  if (!raw || raw.networkId !== networkId) {
+    return emptyAnnouncementState();
+  }
+  return readAnnouncementState(raw, Date.now());
+}
+
+async function saveAnnouncements(
+  state: AnnouncementState,
+  settings: ExtensionSettings,
+): Promise<void> {
+  await browser.storage.local.set({
+    [STORAGE_KEYS.ANNOUNCEMENTS]: { ...state, networkId: settings.activeNetwork.networkId },
+  });
+  await showAnnouncementBadge(state);
+}
+
+const BADGE_COLOURS: Record<AnnouncementLevel, string> = {
+  info: '#338ced',
+  maintenance: '#e0a00f',
+  critical: '#dc3c3d',
+};
+
+/** The number of announcements not yet closed, on the toolbar button; nothing when there is none. */
+async function showAnnouncementBadge(state: AnnouncementState): Promise<void> {
+  try {
+    const unread = unreadAnnouncements(state, Date.now());
+    await browser.action.setBadgeText({ text: unread.length > 0 ? String(unread.length) : '' });
+    if (unread[0]) {
+      await browser.action.setBadgeBackgroundColor({ color: BADGE_COLOURS[unread[0].level] });
+    }
+  } catch {
+    // No toolbar button in this browser.
+  }
+}
+
+/**
+ * Asks a node for the announcements. Only an address an anchor node vouches for (or the user
+ * entered) is asked, even if the user lets community nodes answer for segments: a node hands
+ * announcements out without their signatures, and they may carry a link.
+ */
+async function refreshAnnouncementsInternal(): Promise<AnnouncementState> {
+  const settings = await loadSettings();
+  const pool = await loadPool(settings);
+  const kept = await loadAnnouncements(settings);
+  const now = Date.now();
+  const askable = rank(pool, settings, undefined, 'read').filter(isVouchedFor);
+  for (const candidate of askable.slice(0, 2)) {
+    try {
+      const { data } = await fetchAnnouncements(candidate.url, { timeoutMs: 5_000 });
+      const next = pruneAnnouncementState(
+        { fetchedAt: now, items: parseAnnouncements(data, now), dismissed: kept.dismissed },
+        now,
+      );
+      await saveAnnouncements(next, settings);
+      return next;
+    } catch {
+      // The next one.
+    }
+  }
+  // Nobody answered: what is kept stays, and nobody is asked again for a while.
+  const next: AnnouncementState = {
+    ...kept,
+    fetchedAt: now - ANNOUNCEMENTS_MAX_AGE_MS + ANNOUNCEMENTS_MAX_AGE_MS / 6,
+  };
+  await saveAnnouncements(next, settings);
+  return next;
+}
+
+function refreshAnnouncements(): Promise<AnnouncementState> {
+  if (!announcementsInFlight) {
+    announcementsInFlight = refreshAnnouncementsInternal().finally(() => {
+      announcementsInFlight = null;
     });
   }
-  return discoveryInFlight;
+  return announcementsInFlight;
+}
+
+/** For the popup and the settings page: asks again if what is kept is old, but does not wait long. */
+async function announcementsForPages(): Promise<AnnouncementsResponse> {
+  let state = await loadAnnouncements();
+  if (Date.now() - state.fetchedAt > ANNOUNCEMENTS_MAX_AGE_MS) {
+    const kept = state;
+    state = await Promise.race([
+      refreshAnnouncements(),
+      new Promise<AnnouncementState>((resolve) => setTimeout(() => resolve(kept), 2_500)),
+    ]);
+  }
+  return { announcements: unreadAnnouncements(state, Date.now()) };
+}
+
+function refreshNodeListing(): Promise<MeshPoolState> {
+  if (!listingInFlight) {
+    listingInFlight = refreshNodeListingInternal().finally(() => {
+      listingInFlight = null;
+    });
+  }
+  return listingInFlight;
+}
+
+/** Fetches the list of addresses again if it is old, without holding up what asked. */
+function refreshListingIfOld(pool: MeshPoolState): void {
+  if (Date.now() - pool.lastDiscoveryAt > LISTING_MAX_AGE_MS) {
+    void refreshNodeListing();
+  }
+}
+
+/** Asks a node about itself and takes the answer over; a node of another network counts as failed. */
+async function probeNode(
+  node: MeshNodeRecord,
+  settings: ExtensionSettings,
+): Promise<MeshNodeRecord | null> {
+  const now = Date.now();
+  try {
+    const { data } = await fetchMeshNetwork(node.url, { timeoutMs: 6_000 });
+    const updated = applyNetworkSnapshot(
+      node,
+      data,
+      settings.activeNetwork.networkId || undefined,
+      now,
+    );
+    if (!updated) {
+      await updateNodeInPool(recordNodeFailure(node, now));
+      return null;
+    }
+    await updateNodeInPool(updated);
+    return updated;
+  } catch {
+    await updateNodeInPool(recordNodeFailure(node, now));
+    return null;
+  }
+}
+
+/**
+ * The nodes a write can go to, best first. The first one has just said that it is ready and how
+ * much proof of work it wants; that is asked here, right before the write, and not all day long.
+ */
+async function writeTargets(
+  settings: ExtensionSettings,
+  service: ServiceName,
+): Promise<MeshNodeRecord[]> {
+  let pool = await loadPool(settings);
+  if (pool.lastDiscoveryAt === 0) {
+    pool = await refreshNodeListing();
+  } else {
+    refreshListingIfOld(pool);
+  }
+  const ranked = rank(pool, settings, service, 'write');
+  const ready: MeshNodeRecord[] = [];
+  for (const candidate of ranked.slice(0, 3)) {
+    const fresh =
+      Date.now() - candidate.probedAt <= SNAPSHOT_MAX_AGE_MS
+        ? candidate
+        : await probeNode(candidate, settings);
+    if (!fresh || !fresh.established) continue;
+    if (fresh.enabledServices.length > 0 && !fresh.enabledServices.includes(service)) continue;
+    ready.push(fresh);
+    if (ready.length === 1) {
+      // The others are only needed if this one fails; they are asked then.
+      ready.push(...ranked.filter((n) => n.url !== fresh.url).slice(0, 2));
+      break;
+    }
+  }
+  return ready;
 }
 
 function setSegmentCacheEntry(key: string, response: FetchSegmentsResponse): void {
@@ -328,6 +814,7 @@ async function handleFetchSegments(
         ...cached.response,
         userVotes: pickUserVotesForSegments(
           allVotes,
+          (await loadKeyring()).activeId,
           cached.response.segments.map((s) => s.UUID),
         ),
         fromCache: true,
@@ -343,48 +830,32 @@ async function handleFetchSegments(
   const task = (async (): Promise<FetchSegmentsResponse> => {
     const settings = await loadSettings();
     let pool = await loadPool(settings);
-    if (pool.lastDiscoveryAt === 0) {
-      void refreshMeshPool();
-    }
+    refreshListingIfOld(pool);
 
-    const ranked = rankNodesForRequest(pool.nodes, {
-      service: msg.service,
-      intent: 'read',
-      expectedNetworkId: settings.activeNetwork.networkId || undefined,
-      pinnedNodeUrl: settings.pinnedNodeUrl,
-    });
-
+    let ranked = rank(pool, settings, msg.service, 'read');
     if (ranked.length === 0) {
-      pool = await refreshMeshPool();
-      const retried = rankNodesForRequest(pool.nodes, {
-        service: msg.service,
-        intent: 'read',
-        expectedNetworkId: settings.activeNetwork.networkId || undefined,
-        pinnedNodeUrl: settings.pinnedNodeUrl,
-      });
-      if (retried.length === 0) {
+      // Every known node is resting after a failure, or none hosts this site: ask for the list now.
+      pool = await refreshNodeListing();
+      ranked = rank(pool, settings, msg.service, 'read');
+      if (ranked.length === 0) {
         return {
           ok: false,
           segments: [],
           lockedCategories: [],
-          error: 'No eligible bsb-mesh nodes available',
+          error: (await texts()).errors.noNode,
         };
       }
-      ranked.push(...retried);
     }
 
     let lastError = 'All candidate nodes failed';
     for (const candidate of ranked.slice(0, 3)) {
       try {
         const [{ segments, rttMs }, lockedCategories] = await Promise.all([
-          fetchSkipSegmentsByHash(
+          fetchSegmentsByHash(
             candidate.url,
+            msg.service,
             msg.videoId,
-            {
-              service: msg.service,
-              categories: msg.categories,
-              actionTypes: msg.actionTypes,
-            },
+            { categories: msg.categories, actionTypes: msg.actionTypes },
             msg.cid,
             msg.usesCid,
           ),
@@ -393,14 +864,8 @@ async function handleFetchSegments(
           ),
         ]);
 
-        const [lockReasons, allVotes] = await Promise.all([
-          lockedCategories.length > 0
-            ? fetchLockReasons(candidate.url, msg.videoId, msg.service, lockedCategories).catch(
-                () => ({}),
-              )
-            : Promise.resolve({}),
-          loadUserVotesMap(),
-        ]);
+        const allVotes = await loadUserVotesMap();
+        void updateNodeInPool(recordNodeSuccess(candidate, rttMs));
 
         const result: FetchSegmentsResponse = {
           ok: true,
@@ -409,9 +874,9 @@ async function handleFetchSegments(
           rttMs: Math.round(rttMs),
           segments,
           lockedCategories,
-          lockReasons,
           userVotes: pickUserVotesForSegments(
             allVotes,
+            (await loadKeyring()).activeId,
             segments.map((s) => s.UUID),
           ),
         };
@@ -433,6 +898,35 @@ async function handleFetchSegments(
   }
 }
 
+/**
+ * Looking a video up needs only the first characters of its hash. Asking why a category is locked
+ * needs the video ID itself, so it is not part of that lookup: the pages ask for it when the user
+ * opens the panel on a video that has locked categories, and never otherwise.
+ */
+async function handleFetchLockReasons(
+  msg: Extract<ExtensionRequest, { type: 'FETCH_LOCK_REASONS' }>,
+): Promise<LockReasonsResponse> {
+  if (msg.categories.length === 0) {
+    return { ok: true, lockReasons: {} };
+  }
+  const settings = await loadSettings();
+  const pool = await loadPool(settings);
+  for (const candidate of rank(pool, settings, msg.service, 'read').slice(0, 2)) {
+    try {
+      const lockReasons = await fetchLockReasons(
+        candidate.url,
+        msg.videoId,
+        msg.service,
+        msg.categories,
+      );
+      return { ok: true, lockReasons };
+    } catch {
+      // The next node may answer.
+    }
+  }
+  return { ok: false, lockReasons: {} };
+}
+
 async function handleSubmitSegments(
   msg: Extract<ExtensionRequest, { type: 'SUBMIT_SEGMENTS' }>,
 ): Promise<SubmitSegmentsResponse> {
@@ -442,37 +936,36 @@ async function handleSubmitSegments(
       eventIds: [],
       accepted: 0,
       duplicates: 0,
-      error: 'Segments batch must contain 1..=25 items',
+      error: (await texts()).errors.batchSize,
     };
   }
-
-  const settings = await loadSettings();
-  const kp = await ensureNativeKeypair();
-  let pool = await loadPool(settings);
-  if (pool.lastDiscoveryAt === 0) {
-    pool = await refreshMeshPool();
-  }
-
-  const ranked = rankNodesForRequest(pool.nodes, {
-    service: msg.service,
-    intent: 'write',
-    expectedNetworkId: settings.activeNetwork.networkId || undefined,
-    pinnedNodeUrl: settings.pinnedNodeUrl,
-  });
-
-  if (ranked.length === 0) {
+  const { identity, kp } = await ensureIdentity();
+  if (identity.deactivated) {
     return {
       ok: false,
       eventIds: [],
       accepted: 0,
       duplicates: 0,
-      error: 'No healthy bsb-mesh node available',
+      error: (await texts()).errors.identityOff,
+    };
+  }
+
+  const settings = await loadSettings();
+  const targets = await writeTargets(settings, msg.service);
+
+  if (targets.length === 0) {
+    return {
+      ok: false,
+      eventIds: [],
+      accepted: 0,
+      duplicates: 0,
+      error: (await texts()).errors.noNode,
     };
   }
 
   const targetPowBits = Math.max(
     DEFAULT_SUBMIT_POW_BITS,
-    ranked[0]!.submitPowBits ?? DEFAULT_SUBMIT_POW_BITS,
+    targets[0]!.submitPowBits ?? DEFAULT_SUBMIT_POW_BITS,
   );
   const nowMs = Date.now();
   const videoDurationMs =
@@ -500,9 +993,9 @@ async function handleSubmitSegments(
   }
 
   let lastError = 'Broadcast failed';
-  for (const candidate of ranked.slice(0, 3)) {
+  for (const candidate of targets) {
     try {
-      const { result } = await postFedEvents(candidate.url, signedEvents);
+      const { result } = await postMeshEvents(candidate.url, signedEvents);
       if (result.accepted > 0 || result.duplicates > 0) {
         invalidateVideoCache(msg.service, msg.videoId);
         void ensureDefaultDisplayProfileOnFirstWrite(kp, candidate);
@@ -526,27 +1019,20 @@ async function handleSubmitSegments(
 async function handleVoteSegment(
   msg: Extract<ExtensionRequest, { type: 'VOTE_SEGMENT' }>,
 ): Promise<VoteSegmentResponse> {
-  const settings = await loadSettings();
-  const kp = await ensureNativeKeypair();
-  let pool = await loadPool(settings);
-  if (pool.lastDiscoveryAt === 0) {
-    pool = await refreshMeshPool();
+  const { identity, kp } = await ensureIdentity();
+  if (identity.deactivated) {
+    return { ok: false, error: (await texts()).errors.identityOff };
   }
+  const settings = await loadSettings();
+  const targets = await writeTargets(settings, msg.service);
 
-  const ranked = rankNodesForRequest(pool.nodes, {
-    service: msg.service,
-    intent: 'write',
-    expectedNetworkId: settings.activeNetwork.networkId || undefined,
-    pinnedNodeUrl: settings.pinnedNodeUrl,
-  });
-
-  if (ranked.length === 0) {
-    return { ok: false, error: 'No healthy bsb-mesh node available for voting' };
+  if (targets.length === 0) {
+    return { ok: false, error: (await texts()).errors.noNode };
   }
 
   const votePowBits = Math.max(
     DEFAULT_VOTE_POW_BITS,
-    ranked[0]!.votePowBits ?? DEFAULT_VOTE_POW_BITS,
+    targets[0]!.votePowBits ?? DEFAULT_VOTE_POW_BITS,
   );
 
   let rev: number;
@@ -566,11 +1052,11 @@ async function handleVoteSegment(
   const signed = await buildSignedEventV2(kp, 'segment.vote', payload, Date.now(), votePowBits);
 
   let lastError = 'Vote broadcast failed';
-  for (const candidate of ranked.slice(0, 3)) {
+  for (const candidate of targets) {
     try {
-      const { result } = await postFedEvents(candidate.url, [signed]);
+      const { result } = await postMeshEvents(candidate.url, [signed]);
       if (result.accepted > 0 || result.duplicates > 0) {
-        const activeVote = await persistUserVote(msg.uuid, msg.voteType);
+        const activeVote = await persistUserVote(kp.keyId, msg.uuid, msg.voteType);
         void ensureDefaultDisplayProfileOnFirstWrite(kp, candidate);
         return {
           ok: true,
@@ -588,6 +1074,10 @@ async function handleVoteSegment(
   return { ok: false, error: lastError };
 }
 
+/**
+ * A key that has contributed gets a short name (`User(1a2b3c4d)`) instead of 64 characters, unless
+ * it has a name already: an imported identity keeps the one the network knows.
+ */
 async function ensureDefaultDisplayProfileOnFirstWrite(
   kp: NativeHybridKeypair,
   targetNode: MeshNodeRecord,
@@ -595,42 +1085,38 @@ async function ensureDefaultDisplayProfileOnFirstWrite(
   if (defaultProfileClaimInFlight.has(kp.keyId)) {
     return;
   }
-  const settings = await loadSettings();
-  if (settings.displayProfileRev > 0 || settings.displayName) {
+  const identity = findIdentity(await loadKeyring(), kp.keyId);
+  if (!identity || identity.displayProfileRev > 0 || identity.displayName) {
     return;
   }
 
   defaultProfileClaimInFlight.add(kp.keyId);
   try {
-    // Check if this key_id already has an on-chain profile (e.g. imported identity) so we never overwrite it.
-    const remote = await fetchRemoteProfileState(targetNode.url, kp.keyId, {
-      timeoutMs: 5_000,
-    }).catch(() => ({ displayName: null, maxRev: 0 }));
-
-    if (remote.maxRev > 0) {
-      const latest = await loadSettings();
-      await saveSettings({
-        ...latest,
-        displayName: remote.displayName ?? latest.displayName,
-        displayProfileRev: Math.max(latest.displayProfileRev, remote.maxRev),
-      });
+    const known = await fetchUserInfoByKeyId(targetNode.url, kp.keyId, { timeoutMs: 5_000 }).catch(
+      () => null,
+    );
+    if (known?.userName) {
+      const userName = known.userName;
+      await patchIdentity(kp.keyId, (latest) => ({
+        displayName: userName,
+        displayProfileRev: Math.max(latest.displayProfileRev, 1),
+      }));
       return;
     }
 
     const defaultName = formatDefaultDisplayName(kp.keyId);
+    const rev = nextProfileRev(identity.displayProfileRev);
     const powBits = Math.min(
       MAX_DISPLAY_PROFILE_POW_BITS,
-      targetNode.votePowBits ?? MAX_DISPLAY_PROFILE_POW_BITS,
+      targetNode.profilePowBits ?? MAX_DISPLAY_PROFILE_POW_BITS,
     );
-    const signedProfile = await buildSignedDisplayProfileV1(kp, defaultName, 1, Date.now(), powBits);
-    const { result } = await postFedProfiles(targetNode.url, [signedProfile]);
+    const signedProfile = await buildSignedDisplayProfileV1(kp, defaultName, rev, Date.now(), powBits);
+    const { result } = await postMeshProfiles(targetNode.url, [signedProfile]);
     if (result.accepted > 0 || result.duplicates > 0) {
-      const latest = await loadSettings();
-      await saveSettings({
-        ...latest,
+      await patchIdentity(kp.keyId, (latest) => ({
         displayName: defaultName,
-        displayProfileRev: Math.max(latest.displayProfileRev, 1),
-      });
+        displayProfileRev: Math.max(latest.displayProfileRev, rev),
+      }));
     }
   } catch {
     // Best-effort background claim; user can still set/broadcast explicitly in Options.
@@ -644,49 +1130,49 @@ async function handleSetDisplayName(
   service?: string,
 ): Promise<BasicActionResponse> {
   const settings = await loadSettings();
-  const kp = await ensureNativeKeypair();
-  let pool = await loadPool(settings);
-  if (pool.lastDiscoveryAt === 0) {
-    pool = await refreshMeshPool();
+  const { identity, kp } = await ensureIdentity();
+  if (identity.deactivated) {
+    return { ok: false, error: (await texts()).errors.identityOff };
+  }
+  const targets = await writeTargets(settings, service ?? 'Bilibili');
+
+  if (targets.length === 0) {
+    return { ok: false, error: (await texts()).errors.noNode };
   }
 
-  const ranked = rankNodesForRequest(pool.nodes, {
-    service: service ?? 'Bilibili',
-    intent: 'write',
-    expectedNetworkId: settings.activeNetwork.networkId || undefined,
-    pinnedNodeUrl: settings.pinnedNodeUrl,
-  });
-
-  if (ranked.length === 0) {
-    return { ok: false, error: 'No healthy bsb-mesh node available' };
-  }
-
-  const remote = await fetchRemoteProfileState(ranked[0]!.url, kp.keyId, {
-    timeoutMs: 4_000,
-  }).catch(() => ({ displayName: null, maxRev: 0 }));
-  const nextRev = Math.max(settings.displayProfileRev, remote.maxRev) + 1;
+  const rev = nextProfileRev(identity.displayProfileRev);
   const powBits = Math.min(
     MAX_DISPLAY_PROFILE_POW_BITS,
-    ranked[0]!.votePowBits ?? MAX_DISPLAY_PROFILE_POW_BITS,
+    targets[0]!.profilePowBits ?? MAX_DISPLAY_PROFILE_POW_BITS,
   );
 
   let signedProfile;
   try {
-    signedProfile = await buildSignedDisplayProfileV1(kp, displayName, nextRev, Date.now(), powBits);
+    signedProfile = await buildSignedDisplayProfileV1(kp, displayName, rev, Date.now(), powBits);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 
   let lastError = 'Failed to broadcast display profile';
-  for (const candidate of ranked.slice(0, 3)) {
+  for (const candidate of targets) {
     try {
-      const { result } = await postFedProfiles(candidate.url, [signedProfile]);
+      const { result } = await postMeshProfiles(candidate.url, [signedProfile]);
       if (result.accepted > 0 || result.duplicates > 0) {
-        await saveSettings({
-          ...settings,
+        // A node also answers "known already" to a name that lost against a newer one of the same
+        // key (published by another browser whose clock runs ahead). Look at what it shows now.
+        const shown = await fetchUserInfoByKeyId(candidate.url, kp.keyId, { timeoutMs: 5_000 })
+          .then((info) => info.userName ?? '')
+          .catch(() => signedProfile.display_name);
+        if (shown && shown !== signedProfile.display_name) {
+          return {
+            ok: false,
+            error: (await texts()).errors.newerName(shown),
+          };
+        }
+        await patchIdentity(kp.keyId, (latest) => ({
           displayName: signedProfile.display_name,
-          displayProfileRev: nextRev,
-        });
+          displayProfileRev: Math.max(latest.displayProfileRev, rev),
+        }));
         return { ok: true };
       }
       lastError = result.errors.join('; ') || 'Profile rejected by node';
@@ -697,108 +1183,351 @@ async function handleSetDisplayName(
   return { ok: false, error: lastError };
 }
 
-async function handleReportSkipView(uuid: string): Promise<void> {
+/**
+ * Signs and publishes what the key says about itself: its introduction or its picture. Revisions
+ * follow the clock like those of the name (`nextProfileRev`), so a browser that just received
+ * the key is above what was published before without having to believe a node about it.
+ */
+async function handleSetStatement(
+  statement: Exclude<StatementBody, { kind: 'account' }>,
+): Promise<BasicActionResponse> {
+  const t = await texts();
+  if (statement.kind === 'bio') {
+    const problem = checkBio(statement.body.text);
+    if (problem) {
+      return {
+        ok: false,
+        error: problem === 'too_long' ? t.errors.bioTooLong : t.errors.bioBadCharacters,
+      };
+    }
+  } else if (!isNoAvatar(statement.body) && !decodeAvatar(statement.body)) {
+    return { ok: false, error: t.errors.badAvatar };
+  }
+
+  const settings = await loadSettings();
+  const { identity, kp } = await ensureIdentity();
+  if (identity.deactivated) {
+    return { ok: false, error: t.errors.identityOff };
+  }
+  const targets = await writeTargets(settings, 'Bilibili');
+  if (targets.length === 0) {
+    return { ok: false, error: t.errors.noNode };
+  }
+
+  const rev = nextProfileRev(statement.kind === 'bio' ? identity.bioRev : identity.avatarRev);
+  let signed;
+  try {
+    signed = await buildSignedStatementV1(
+      kp,
+      settings.activeNetwork.networkId,
+      statement,
+      rev,
+      Date.now(),
+      targets[0]!.statementPowBits ?? DEFAULT_SUBMIT_POW_BITS,
+    );
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+
+  let lastError = t.errors.notTaken;
+  for (const candidate of targets) {
+    try {
+      const { result } = await postMeshStatements(candidate.url, [signed]);
+      if (result.accepted > 0 || result.duplicates > 0) {
+        await patchIdentity(kp.keyId, (latest) =>
+          statement.kind === 'bio'
+            ? { bio: statement.body.text || null, bioRev: Math.max(latest.bioRev, rev) }
+            : {
+                avatar: isNoAvatar(statement.body) ? null : statement.body,
+                avatarRev: Math.max(latest.avatarRev, rev),
+              },
+        );
+        return { ok: true };
+      }
+      lastError = result.errors?.join('; ') || t.errors.notTaken;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return { ok: false, error: lastError };
+}
+
+/**
+ * Retires the identity in use for the whole network (a signed `account` statement), then puts
+ * another one in use: the one of the list the user chose, or a new one. Only once a node has taken
+ * the statement AND shows the key as switched off is the identity marked as retired here; it stays
+ * in the list with its key, but cannot be put in use again.
+ */
+async function handleDeactivateIdentity(nextKeyId?: string): Promise<BasicActionResponse> {
+  const t = await texts();
+  const settings = await loadSettings();
+  const { identity, kp } = await ensureIdentity();
+  const before = await loadKeyring();
+  if (nextKeyId) {
+    const wanted = findIdentity(before, nextKeyId);
+    if (!wanted || wanted.deactivated || wanted.keyId === kp.keyId) {
+      return { ok: false, error: t.errors.identityRetired };
+    }
+  } else if (
+    isFull(before) &&
+    !usableIdentities(before).some((entry) => entry.keyId !== kp.keyId)
+  ) {
+    // No room for a new identity and no other one to use: the user has to make room first.
+    return { ok: false, error: t.errors.listFull };
+  }
+  const targets = await writeTargets(settings, 'Bilibili');
+  if (targets.length === 0) {
+    return { ok: false, error: t.errors.noNode };
+  }
+  let signed;
+  try {
+    signed = await buildSignedStatementV1(
+      kp,
+      settings.activeNetwork.networkId,
+      { kind: 'account', body: { deactivated: true } },
+      nextProfileRev(identity.accountRev),
+      Date.now(),
+      targets[0]!.statementPowBits ?? DEFAULT_SUBMIT_POW_BITS,
+    );
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+
+  let lastError = t.errors.notTaken;
+  for (const candidate of targets) {
+    try {
+      const { result } = await postMeshStatements(candidate.url, [signed]);
+      if (!(result.accepted > 0 || result.duplicates > 0)) {
+        lastError = result.errors?.join('; ') || t.errors.notTaken;
+        continue;
+      }
+      // "Known already" is also the answer to a statement that lost against a newer one of the
+      // same key: look at what the node shows before the key goes.
+      const shown = await fetchUserInfoByKeyId(candidate.url, kp.keyId, { timeoutMs: 6_000 });
+      if (shown.deactivated !== true) {
+        lastError = t.errors.notSwitchedOff;
+        continue;
+      }
+      // It stays in the list, retired: its key is kept, but it cannot be put in use again here.
+      await changeKeyring((list): [Keyring | null, undefined] => {
+        const retired = markRetired(list, kp.keyId);
+        if (retired.activeId) {
+          // Another identity was put in use in the meantime: that one stays.
+          return [retired, undefined];
+        }
+        const now = Date.now();
+        // What to use from now on: the identity the user chose, else a new one. (If there is no
+        // room for a new one: the most recently used one that can be.)
+        const spare = usableIdentities(retired).sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
+        const next =
+          (nextKeyId ? switchIdentity(retired, nextKeyId, now) : null) ??
+          withNewIdentity(retired) ??
+          (spare ? switchIdentity(retired, spare.keyId, now) : null);
+        return [next ?? retired, undefined];
+      });
+      return { ok: true };
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return { ok: false, error: lastError };
+}
+
+async function handleReportSkipView(uuid: string, service?: ServiceName): Promise<void> {
   const settings = await loadSettings();
   if (!settings.trackSkipViews) {
     return;
   }
+  // (Firefox: a count of how the add-on is used is technical data, sent only with consent.)
+  if (!(await maySendTechnicalData())) {
+    return;
+  }
   const pool = await loadPool(settings);
-  const candidate =
+  const candidate = rank(pool, settings, service ?? 'Bilibili', 'read')[0];
+  if (!candidate) return;
+  await reportSkippedSegment(candidate.url, uuid, { withoutOrigin: isFirefoxFamily() }).catch(
+    () => undefined,
+  );
+}
+
+/**
+ * For the node list the user is looking at: the list of addresses again, and each node that is in
+ * use is asked about itself, so that the page shows who is ready and how fast.
+ */
+async function refreshForDisplay(): Promise<MeshPoolState> {
+  await refreshNodeListing();
+  const settings = await loadSettings();
+  const pool = await loadPool(settings);
+  const inUse = new Set(
     rankNodesForRequest(pool.nodes, {
-      service: 'Bilibili',
       intent: 'read',
       expectedNetworkId: settings.activeNetwork.networkId || undefined,
       pinnedNodeUrl: settings.pinnedNodeUrl,
-    })[0] ?? pool.nodes[0];
+      allowCommunity: settings.useCommunityNodes,
+      // A node that is resting after a failure is asked as well: the user wants to see it now.
+      now: Number.MAX_SAFE_INTEGER,
+    }).map((n) => n.url),
+  );
+  const now = Date.now();
+  const nodes = await Promise.all(
+    pool.nodes.map(async (node) => {
+      if (!inUse.has(node.url)) return node;
+      try {
+        const { data, rttMs } = await fetchMeshNetwork(node.url, { timeoutMs: 6_000 });
+        const updated = applyNetworkSnapshot(
+          node,
+          data,
+          settings.activeNetwork.networkId || undefined,
+          now,
+        );
+        return updated ? recordNodeSuccess(updated, rttMs, now) : recordNodeFailure(node, now);
+      } catch {
+        return recordNodeFailure(node, now);
+      }
+    }),
+  );
+  const nextPool = { ...pool, nodes };
+  await savePool(nextPool);
+  return nextPool;
+}
 
-  if (!candidate) return;
-  await reportViewedSegment(candidate.url, uuid).catch(() => undefined);
+/** Reads the fingerprints of the nodes in use and compares them, when the user asks for it. */
+async function compareNodeRoots(): Promise<ConsensusResponse> {
+  const pool = await refreshForDisplay();
+  const settings = await loadSettings();
+  const expected = settings.activeNetwork.networkId || undefined;
+  const asked = rank(pool, settings, undefined, 'read');
+  const sampled = await Promise.all(
+    asked.map(async (node) => {
+      try {
+        const { data } = await fetchNodeRoots(node.url, { timeoutMs: 6_000 });
+        if (expected && data.network_id !== expected) return node;
+        return { ...node, globalRootXor: data.global_root_xor, siteRootsXor: data.site_roots_xor };
+      } catch {
+        return node;
+      }
+    }),
+  );
+  const byUrl = new Map(sampled.map((n) => [n.url, n]));
+  await savePool({ ...pool, nodes: pool.nodes.map((n) => byUrl.get(n.url) ?? n) });
+  return evaluateRootConsensus(sampled);
+}
+
+async function meshStatus(pool: MeshPoolState): Promise<MeshStatusResponse> {
+  const [settings, { identity, kp }, localStats] = await Promise.all([
+    loadSettings(),
+    ensureIdentity(),
+    loadLocalStats(),
+  ]);
+  const resolvedName = resolveEffectiveDisplayName(undefined, kp.keyId, identity.displayName);
+  return {
+    networkName: settings.activeNetwork.name || MAINNET_PROFILE.name,
+    networkId: settings.activeNetwork.networkId,
+    pinnedNodeUrl: settings.pinnedNodeUrl,
+    nodes: pool.nodes,
+    lastDiscoveryAt: pool.lastDiscoveryAt,
+    localStats,
+    keyId: kp.keyId,
+    displayName: resolvedName.displayName,
+    avatar: identity.avatar,
+  };
+}
+
+async function nativeIdentity(service: ServiceName | undefined): Promise<NativeIdentityResponse> {
+  const [settings, { identity, kp }] = await Promise.all([loadSettings(), ensureIdentity()]);
+  const base = (
+    remoteName: string | undefined,
+  ): Omit<NativeIdentityResponse, 'ok' | 'info' | 'error'> => {
+    const resolved = resolveEffectiveDisplayName(remoteName, kp.keyId, identity.displayName);
+    return {
+      suite: 1,
+      suiteLabel: 'Ed25519 + ML-DSA-44',
+      keyId: kp.keyId,
+      pubkeyB64: kp.pubkeyB64,
+      displayName: resolved.displayName,
+      isDefaultDisplayName: resolved.isDefault,
+      displayProfileRev: identity.displayProfileRev,
+      bio: identity.bio ?? '',
+      avatar: identity.avatar,
+      hiddenBy: [],
+      deactivated: identity.deactivated,
+    };
+  };
+  const pool = await loadPool(settings);
+  const node = rank(pool, settings, service ?? 'Bilibili', 'read')[0];
+  if (!node) {
+    return { ok: true, ...base(undefined) };
+  }
+  try {
+    const info = await fetchUserInfoByKeyId(node.url, kp.keyId);
+    const hiddenBy = info.hiddenBy ?? [];
+    // That a key was retired is the network's to say, and it is remembered: for when no node can
+    // be asked, and against a node that is behind and still shows the key as in use.
+    const deactivated = retiredAfter(identity.deactivated, info.deactivated);
+    if (deactivated !== identity.deactivated) {
+      await patchIdentity(kp.keyId, () => ({ deactivated }));
+    }
+    // What the network shows wins over what this browser last sent, unless anchor nodes hide it
+    // (then the node answers with nothing, and the user still wants to see their own).
+    const shown =
+      hiddenBy.length > 0
+        ? {}
+        : {
+            bio: info.bio || identity.bio || '',
+            avatar: isNoAvatar(info.avatar) ? identity.avatar : (info.avatar ?? null),
+          };
+    return { ok: true, ...base(info.userName), ...shown, hiddenBy, deactivated, info };
+  } catch (err) {
+    return {
+      ok: false,
+      ...base(undefined),
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 export default defineBackground(() => {
+  closeStorageToPageScripts();
+  void loadAnnouncements().then(showAnnouncementBadge);
+  if (isFirefoxFamily()) {
+    // Until the user's consent is known, nothing technical is sent.
+    setClientMarkAllowed(false);
+    void maySendTechnicalData().then(setClientMarkAllowed);
+  }
+
   browser.runtime.onInstalled.addListener(() => {
     void ensureNativeKeypair();
-    void refreshMeshPool();
-    void browser.alarms.create(DISCOVERY_ALARM, { periodInMinutes: 15 });
+    void refreshNodeListing();
   });
 
-  browser.runtime.onStartup.addListener(() => {
-    void refreshMeshPool();
-  });
-
-  browser.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === DISCOVERY_ALARM) {
-      void refreshMeshPool();
-    }
-  });
-
-  browser.runtime.onMessage.addListener((rawMessage: unknown) => {
+  // Wrapped in `answerWith`: older Chrome and Edge drop an answer that is returned as a Promise.
+  const onMessage = answerWith((rawMessage: unknown, sender: { url?: string }) => {
     const message = rawMessage as ExtensionRequest | undefined;
     if (!message || typeof message !== 'object' || !('type' in message)) {
       return undefined;
     }
+    const ownPage = isOwnPage(sender);
+    if (!ownPage && !PAGE_SCRIPT_MESSAGES.has(message.type)) {
+      return Promise.resolve({ ok: false, error: 'Not available to page scripts' });
+    }
 
     switch (message.type) {
       case 'GET_MESH_STATUS':
-        return (async (): Promise<MeshStatusResponse> => {
-          const [settings, localStats, kp] = await Promise.all([
-            loadSettings(),
-            loadLocalStats(),
-            ensureNativeKeypair(),
-          ]);
-          const pool = await loadPool(settings);
-          const resolvedName = resolveEffectiveDisplayName(
-            undefined,
-            kp.keyId,
-            settings.displayName,
-          );
-          return {
-            networkName: settings.activeNetwork.name || MAINNET_PROFILE.name,
-            networkId: settings.activeNetwork.networkId,
-            pinnedNodeUrl: settings.pinnedNodeUrl,
-            nodes: pool.nodes,
-            lastDiscoveryAt: pool.lastDiscoveryAt,
-            localStats,
-            keyId: kp.keyId,
-            displayName: resolvedName.displayName,
-          };
-        })();
+        return (async (): Promise<MeshStatusResponse> =>
+          meshStatus(await loadPool(await loadSettings())))();
 
       case 'REFRESH_MESH_POOL':
-        return (async (): Promise<MeshStatusResponse> => {
-          const [settings, pool, localStats, kp] = await Promise.all([
-            loadSettings(),
-            refreshMeshPool(),
-            loadLocalStats(),
-            ensureNativeKeypair(),
-          ]);
-          const resolvedName = resolveEffectiveDisplayName(
-            undefined,
-            kp.keyId,
-            settings.displayName,
-          );
-          return {
-            networkName: settings.activeNetwork.name,
-            networkId: settings.activeNetwork.networkId,
-            pinnedNodeUrl: settings.pinnedNodeUrl,
-            nodes: pool.nodes,
-            lastDiscoveryAt: pool.lastDiscoveryAt,
-            localStats,
-            keyId: kp.keyId,
-            displayName: resolvedName.displayName,
-          };
-        })();
+        return (async (): Promise<MeshStatusResponse> => meshStatus(await refreshForDisplay()))();
 
       case 'VERIFY_CONSENSUS':
         return (async (): Promise<ConsensusResponse> => {
-          const pool = await refreshMeshPool();
-          const first = evaluateRootConsensus(pool.nodes);
+          const first = await compareNodeRoots();
           if (first.consistent || first.comparedNodes < 2) {
             return first;
           }
+          // Nodes that are a moment apart look different: look once more.
           await new Promise((r) => setTimeout(r, 2_000));
-          const retriedPool = await refreshMeshPool();
-          return evaluateRootConsensus(retriedPool.nodes);
+          return compareNodeRoots();
         })();
 
       case 'GET_SETTINGS':
@@ -807,46 +1536,44 @@ export default defineBackground(() => {
       case 'SAVE_SETTINGS':
         return (async (): Promise<ExtensionSettings> => {
           const current = await loadSettings();
+          const patch: Partial<ExtensionSettings> = { ...message.patch };
+          if (!ownPage) {
+            // A page script changes what belongs to its page (the whitelist), never where
+            // requests go.
+            for (const field of NETWORK_SETTING_FIELDS) delete patch[field];
+          }
           const next = mergeSettingsWithDefaults({
             ...current,
-            ...message.patch,
+            ...patch,
             enabledSites: {
               ...current.enabledSites,
-              ...(message.patch.enabledSites ?? {}),
+              ...(patch.enabledSites ?? {}),
             },
             categoryBehaviors: {
               ...current.categoryBehaviors,
-              ...(message.patch.categoryBehaviors ?? {}),
+              ...(patch.categoryBehaviors ?? {}),
             },
             keybinds: {
               ...current.keybinds,
-              ...(message.patch.keybinds ?? {}),
+              ...(patch.keybinds ?? {}),
             },
           });
           await saveSettings(next);
           if (
-            message.patch.activeNetwork &&
-            message.patch.activeNetwork.networkId !== current.activeNetwork.networkId
+            patch.activeNetwork &&
+            patch.activeNetwork.networkId !== current.activeNetwork.networkId
           ) {
             segmentCache.clear();
             await savePool({ nodes: [], lastDiscoveryAt: 0 });
-            void refreshMeshPool();
+            void refreshNodeListing();
           }
           return next;
         })();
 
       case 'RESET_SETTINGS':
         return (async (): Promise<ExtensionSettings> => {
-          const current = await loadSettings();
-          const defaults = createDefaultSettings();
-          // Preserve local Suite-1 identity seed & displayProfileRev on settings reset.
-          const next: ExtensionSettings = {
-            ...defaults,
-            masterSeedHex: current.masterSeedHex,
-            displayName: current.displayName,
-            displayProfileRev: current.displayProfileRev,
-          };
-          await saveSettings(next);
+          // The identity is not part of the settings and stays.
+          const next = await saveSettings(createDefaultSettings());
           segmentCache.clear();
           return next;
         })();
@@ -858,22 +1585,31 @@ export default defineBackground(() => {
         return (async (): Promise<LocalStats> => {
           const stats = await recordLocalSkip(message.savedSeconds);
           if (message.uuid) {
-            void handleReportSkipView(message.uuid);
+            void handleReportSkipView(message.uuid, message.service);
           }
           return stats;
+        })();
+
+      case 'LOAD_DRAFTS':
+        return loadDrafts(message.key);
+
+      case 'SAVE_DRAFTS':
+        return (async (): Promise<BasicActionResponse> => {
+          await saveDrafts(message.key, message.value);
+          return { ok: true };
         })();
 
       case 'ADD_CUSTOM_NODE':
         return (async (): Promise<BasicActionResponse> => {
           const norm = normalizeNodeUrl(message.url, true);
           if (!norm) {
-            return { ok: false, error: 'Invalid HTTPS or loopback HTTP node URL' };
+            return { ok: false, error: (await texts()).errors.invalidNodeUrl };
           }
           const settings = await loadSettings();
           if (!settings.customNodes.includes(norm)) {
             await saveSettings({ ...settings, customNodes: [...settings.customNodes, norm] });
           }
-          await refreshMeshPool();
+          await refreshForDisplay();
           return { ok: true };
         })();
 
@@ -895,6 +1631,9 @@ export default defineBackground(() => {
       case 'FETCH_SEGMENTS':
         return handleFetchSegments(message);
 
+      case 'FETCH_LOCK_REASONS':
+        return handleFetchLockReasons(message);
+
       case 'SUBMIT_SEGMENTS':
         return handleSubmitSegments(message);
 
@@ -902,119 +1641,154 @@ export default defineBackground(() => {
         return handleVoteSegment(message);
 
       case 'GET_NATIVE_IDENTITY':
-        return (async (): Promise<NativeIdentityResponse> => {
-          const settings = await loadSettings();
-          const kp = await ensureNativeKeypair();
-          const pool = await loadPool(settings);
-          const ranked = rankNodesForRequest(pool.nodes, {
-            service: message.service ?? 'Bilibili',
-            intent: 'read',
-            expectedNetworkId: settings.activeNetwork.networkId || undefined,
-            pinnedNodeUrl: settings.pinnedNodeUrl,
-          });
-          const node = ranked[0] ?? pool.nodes[0];
-          if (!node) {
-            const resolved = resolveEffectiveDisplayName(undefined, kp.keyId, settings.displayName);
-            return {
-              ok: true,
-              suite: 1,
-              suiteLabel: 'Ed25519 + ML-DSA-44',
-              keyId: kp.keyId,
-              pubkeyB64: kp.pubkeyB64,
-              masterSeedHex: kp.masterSeedHex,
-              displayName: resolved.displayName,
-              isDefaultDisplayName: resolved.isDefault,
-              displayProfileRev: settings.displayProfileRev,
-            };
-          }
-          try {
-            const info = await fetchUserInfoByKeyId(node.url, kp.keyId);
-            const resolved = resolveEffectiveDisplayName(
-              info.userName,
-              kp.keyId,
-              settings.displayName,
-            );
-            return {
-              ok: true,
-              suite: 1,
-              suiteLabel: 'Ed25519 + ML-DSA-44',
-              keyId: kp.keyId,
-              pubkeyB64: kp.pubkeyB64,
-              masterSeedHex: kp.masterSeedHex,
-              displayName: resolved.displayName,
-              isDefaultDisplayName: resolved.isDefault,
-              displayProfileRev: settings.displayProfileRev,
-              info,
-            };
-          } catch (err) {
-            const resolved = resolveEffectiveDisplayName(undefined, kp.keyId, settings.displayName);
-            return {
-              ok: false,
-              suite: 1,
-              suiteLabel: 'Ed25519 + ML-DSA-44',
-              keyId: kp.keyId,
-              pubkeyB64: kp.pubkeyB64,
-              masterSeedHex: kp.masterSeedHex,
-              displayName: resolved.displayName,
-              isDefaultDisplayName: resolved.isDefault,
-              displayProfileRev: settings.displayProfileRev,
-              error: err instanceof Error ? err.message : String(err),
-            };
-          }
+        return nativeIdentity(message.service);
+
+      case 'LIST_IDENTITIES':
+        return (async (): Promise<IdentityListResponse> => {
+          // (If no identity can be put in use, the list is still shown: the way out is in it.)
+          await ensureNativeKeypair().catch(() => undefined);
+          const list = await loadKeyring();
+          return {
+            max: MAX_IDENTITIES,
+            identities: sortedForDisplay(list).map((entry) => {
+              const name = resolveEffectiveDisplayName(undefined, entry.keyId, entry.displayName);
+              return {
+                keyId: entry.keyId,
+                displayName: name.displayName,
+                isDefaultDisplayName: name.isDefault,
+                bio: entry.bio ?? '',
+                avatar: entry.avatar,
+                deactivated: entry.deactivated,
+                active: entry.keyId === list.activeId,
+                addedAt: entry.addedAt,
+                lastUsedAt: entry.lastUsedAt,
+              };
+            }),
+          };
         })();
 
       case 'IMPORT_MASTER_SEED':
-        return (async (): Promise<BasicActionResponse> => {
+        return (async (): Promise<ImportIdentityResponse> => {
+          const t = await texts();
           const parsed = parseMasterSeedHex(message.masterSeedHex);
           if (!parsed) {
-            return {
-              ok: false,
-              error: 'Master seed must be exactly 64 lowercase hexadecimal characters',
-            };
+            return { ok: false, error: t.errors.invalidSeed };
+          }
+          const kp = deriveNativeKeypair(parsed);
+          const before = await loadKeyring();
+          if (!findIdentity(before, kp.keyId) && isFull(before)) {
+            return { ok: false, error: t.errors.listFull };
           }
           const settings = await loadSettings();
-          cachedKeypair = deriveNativeKeypair(parsed);
           const pool = await loadPool(settings);
-          const node =
-            rankNodesForRequest(pool.nodes, {
-              service: 'Bilibili',
-              intent: 'read',
-              expectedNetworkId: settings.activeNetwork.networkId || undefined,
-              pinnedNodeUrl: settings.pinnedNodeUrl,
-            })[0] ?? pool.nodes[0];
-          const remote = node
-            ? await fetchRemoteProfileState(node.url, cachedKeypair.keyId, {
-                timeoutMs: 4_000,
-              }).catch(() => ({ displayName: null, maxRev: 0 }))
-            : { displayName: null, maxRev: 0 };
-          await saveSettings({
-            ...settings,
-            masterSeedHex: parsed,
-            displayName: remote.displayName,
-            displayProfileRev: remote.maxRev,
+          const node = rank(pool, settings, 'Bilibili', 'read')[0];
+          // What the network shows of this key comes along: its name, introduction and picture,
+          // and whether it was retired.
+          const shown = node
+            ? await fetchUserInfoByKeyId(node.url, kp.keyId, { timeoutMs: 4_000 }).catch(() => null)
+            : null;
+          const switched = await changeKeyring((list): [Keyring | null, boolean | null] => {
+            const known = findIdentity(list, kp.keyId);
+            const base = known ?? freshIdentity(parsed, shown?.userName || null);
+            const next = addIdentity(
+              list,
+              {
+                ...base,
+                masterSeedHex: parsed,
+                ...(shown
+                  ? {
+                      displayName: shown.userName || base.displayName,
+                      displayProfileRev: Math.max(base.displayProfileRev, shown.userName ? 1 : 0),
+                      bio: shown.bio || base.bio,
+                      avatar: isNoAvatar(shown.avatar) ? base.avatar : (shown.avatar ?? null),
+                      // An identity retired here stays retired (`retiredAfter`).
+                      deactivated: retiredAfter(base.deactivated, shown.deactivated),
+                    }
+                  : {}),
+              },
+              kp.keyId,
+              Date.now(),
+            );
+            return [next, next ? next.activeId === kp.keyId : null];
           });
-          return { ok: true };
+          if (switched === null) {
+            return { ok: false, error: t.errors.listFull };
+          }
+          return { ok: true, switched };
         })();
 
-      case 'ROTATE_MASTER_SEED':
+      case 'NEW_IDENTITY':
         return (async (): Promise<BasicActionResponse> => {
-          const settings = await loadSettings();
-          const nextSeed = generateMasterSeedHex();
-          cachedKeypair = deriveNativeKeypair(nextSeed);
-          await saveSettings({
-            ...settings,
-            masterSeedHex: nextSeed,
-            displayName: null,
-            displayProfileRev: 0,
+          const made = await changeKeyring((list): [Keyring | null, boolean] => {
+            const next = withNewIdentity(list);
+            return [next, next !== null];
           });
-          return { ok: true };
+          return made ? { ok: true } : { ok: false, error: (await texts()).errors.listFull };
+        })();
+
+      case 'SWITCH_IDENTITY':
+        return (async (): Promise<BasicActionResponse> => {
+          const keyId = String(message.keyId);
+          const done = await changeKeyring((list): [Keyring | null, boolean] => {
+            const next = switchIdentity(list, keyId, Date.now());
+            return [next, next !== null];
+          });
+          return done ? { ok: true } : { ok: false, error: (await texts()).errors.identityRetired };
+        })();
+
+      case 'REMOVE_IDENTITY':
+        return (async (): Promise<BasicActionResponse> => {
+          const keyId = String(message.keyId);
+          const done = await changeKeyring((list): [Keyring | null, boolean] => {
+            const next = removeIdentity(list, keyId);
+            return [next, next !== null];
+          });
+          return done
+            ? { ok: true }
+            : { ok: false, error: (await texts()).errors.cannotRemoveActive };
+        })();
+
+      case 'EXPORT_IDENTITY_KEY':
+        // The only way a key leaves the background worker: when the user asks the settings page
+        // to download, show or copy it. (Scripts in video pages may not send this message.)
+        return (async (): Promise<ExportKeyResponse> => {
+          const entry = findIdentity(await loadKeyring(), String(message.keyId));
+          return entry?.masterSeedHex
+            ? { ok: true, keyId: entry.keyId, masterSeedHex: entry.masterSeedHex }
+            : { ok: false };
         })();
 
       case 'SET_DISPLAY_NAME':
         return handleSetDisplayName(message.displayName, message.service);
 
+      case 'SET_BIO':
+        return handleSetStatement({ kind: 'bio', body: { text: tidyBio(String(message.text ?? '')) } });
+
+      case 'SET_AVATAR':
+        return handleSetStatement({ kind: 'avatar', body: message.avatar ?? NO_AVATAR });
+
+      case 'DEACTIVATE_IDENTITY':
+        return handleDeactivateIdentity(message.next);
+
+      case 'GET_ANNOUNCEMENTS':
+        return announcementsForPages();
+
+      case 'DISMISS_ANNOUNCEMENT':
+        return (async (): Promise<AnnouncementsResponse> => {
+          const settings = await loadSettings();
+          const now = Date.now();
+          const next = dismissAnnouncement(
+            await loadAnnouncements(settings),
+            String(message.key ?? ''),
+            now,
+          );
+          await saveAnnouncements(next, settings);
+          return { announcements: unreadAnnouncements(next, now) };
+        })();
+
       default:
         return undefined;
     }
   });
+  browser.runtime.onMessage.addListener(onMessage);
 });

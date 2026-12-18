@@ -123,6 +123,21 @@ export function parseMasterSeedHex(raw: string): string | null {
 }
 
 /** Concise default display name derived from the first 8 hex chars of `key_id`. */
+/**
+ * The revision of a display name. The network keeps the name with the highest revision, and a
+ * browser that just received an identity (imported key, new installation) does not know how high
+ * the last one was. Revisions therefore follow the clock: one per hour since the main network
+ * began, or one more than this browser's last, whichever is higher. That is always above what the
+ * same key published earlier, without asking anybody.
+ */
+const PROFILE_REV_EPOCH_MS = Date.UTC(2026, 11, 1);
+const MAX_PROFILE_REV = 1_000_000;
+
+export function nextProfileRev(lastOwnRev: number, now: number = Date.now()): number {
+  const byClock = Math.floor(Math.max(0, now - PROFILE_REV_EPOCH_MS) / 3_600_000) + 1;
+  return Math.min(MAX_PROFILE_REV, Math.max(lastOwnRev + 1, byClock));
+}
+
 export function formatDefaultDisplayName(keyId: string): string {
   return `User(${keyId.slice(0, 8)})`;
 }
@@ -235,7 +250,7 @@ export function verifyHybridDomain(
  * Pre-splits UTF-8 prefix/suffix bytes around the nonce digits so 18-bit PoW completes
  * in ~100-250ms while periodically yielding to the event loop.
  */
-async function mineCanonicalPow(
+export async function mineCanonicalPow(
   canonicalWithZeroNonce: string,
   minPowBits: number,
   initialNonce = 0,

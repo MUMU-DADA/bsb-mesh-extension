@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "bsb-mesh - Decentralized Sponsor Skipper for Bilibili & YouTube"
+  },
+  "extShortName": {
+    "message": "bsb-mesh"
+  },
+  "extDescription": {
+    "message": "Skips sponsor reads and filler inside Bilibili and YouTube videos, with segments shared over the decentralized bsb-mesh network."
+  }
+}

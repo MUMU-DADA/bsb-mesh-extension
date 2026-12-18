@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "bsb-mesh - 跳过 B站与 YouTube 视频中的赞助广告"
+  },
+  "extShortName": {
+    "message": "bsb-mesh"
+  },
+  "extDescription": {
+    "message": "自动跳过 B 站和 YouTube 视频里的广告与废话片段，数据来自去中心化的 bsb-mesh 网络。"
+  }
+}

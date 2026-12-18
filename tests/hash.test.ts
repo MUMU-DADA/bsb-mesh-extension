@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildCanonicalSkipSegmentsPath,
   filterSegmentsByCid,
+  hashPrefixLengthFor,
+  meshLocksPath,
+  meshSegmentsPath,
   sha256Hex,
   videoIdHashPrefix,
 } from '../src/core/hash';
@@ -15,21 +17,17 @@ describe('hash-prefix & cid helpers', () => {
     expect(prefix).toBe(hash.slice(0, 4));
   });
 
-  it('canonicalizes category and actionType ordering without cid for edge cache hits', () => {
-    const a = buildCanonicalSkipSegmentsPath('ABCD', {
-      service: 'Bilibili',
-      categories: ['sponsor', 'intro', 'sponsor'],
-      actionTypes: ['mute', 'skip'],
-    });
-    const b = buildCanonicalSkipSegmentsPath('abcd', {
-      service: 'Bilibili',
-      categories: ['intro', 'sponsor'],
-      actionTypes: ['skip', 'mute'],
-    });
-    expect(a).toBe(b);
-    expect(a).toBe(
-      '/api/skipSegments/abcd?category=intro&category=sponsor&actionType=mute&actionType=skip&service=Bilibili',
-    );
+  it('asks with the same address for everybody, and with five characters on YouTube', async () => {
+    // No query: the address says nothing about a user's settings, and one cached answer serves all.
+    expect(meshSegmentsPath('Bilibili', 'ABCD')).toBe('/mesh/v1/segments/Bilibili/abcd');
+    expect(meshLocksPath('YouTube', 'abcde')).toBe('/mesh/v1/locks/YouTube/abcde');
+    expect(meshSegmentsPath('Bilibili', 'abcd')).not.toContain('?');
+
+    expect(hashPrefixLengthFor('Bilibili')).toBe(4);
+    expect(hashPrefixLengthFor('YouTube')).toBe(5);
+    expect(hashPrefixLengthFor('SomeFutureSite')).toBe(4);
+    const { hash, prefix } = await videoIdHashPrefix('dQw4w9WgXcQ', hashPrefixLengthFor('YouTube'));
+    expect(prefix).toBe(hash.slice(0, 5));
   });
 
   it('filters multi-part Bilibili segments by cid while keeping global/full labels', () => {

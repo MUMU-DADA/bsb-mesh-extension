@@ -1,3 +1,4 @@
+import type { AvatarBody } from '../core/avatar';
 import { DEFAULT_KEYBINDS, type KeybindConfig } from '../core/keybinds';
 import { MAINNET_PROFILE, type NetworkProfile } from '../core/networks';
 import type {
@@ -10,7 +11,10 @@ import type {
   ServiceName,
 } from '../core/types';
 
+/** A language the interface is written in. */
 export type LocaleCode = 'zh-CN' | 'en';
+/** What the user chose: one of them, or `auto` to follow the browser's own language. */
+export type LocaleSetting = 'auto' | LocaleCode;
 
 export interface WhitelistedChannel {
   service: ServiceName;
@@ -27,11 +31,16 @@ export interface PersistedVideoDrafts {
 
 export interface ExtensionSettings {
   enabled: boolean;
-  locale: LocaleCode;
+  locale: LocaleSetting;
   activeNetwork: NetworkProfile;
   customNetworks: NetworkProfile[];
   customNodes: string[];
   pinnedNodeUrl: string | null;
+  /**
+   * Also use addresses that only community nodes vouch for. Off unless the user switches it on:
+   * a community node may answer as it likes, and nobody is to be taken there unasked.
+   */
+  useCommunityNodes: boolean;
   /** Per-site enable toggles; absent keys default to true so future sites auto-enable. */
   enabledSites: Record<ServiceName, boolean>;
   categoryBehaviors: Partial<Record<SegmentCategory, CategoryBehavior>>;
@@ -50,6 +59,14 @@ export interface ExtensionSettings {
   /** Report anonymous segment skip counts to `/api/viewedVideoSponsorTime`. */
   trackSkipViews: boolean;
   keybinds: KeybindConfig;
+}
+
+/**
+ * The user's identity. It is kept apart from the settings on purpose: the settings are handed to
+ * the scripts in video pages, the identity never is. Only the background worker reads and writes
+ * it; the options page gets the seed from there, on request, to show or export it.
+ */
+export interface StoredIdentity {
   /**
    * Local Suite-1 (`Ed25519 + ML-DSA-44`) 32-byte master seed encoded as 64 lowercase hex chars.
    * Never leaves the browser — all events and display profiles are signed locally.
@@ -57,8 +74,76 @@ export interface ExtensionSettings {
   masterSeedHex: string | null;
   /** Cached self-signed display name (null means using concise `User(<8-hex>)` default). */
   displayName: string | null;
-  /** Monotonic revision counter for self-signed `SignedDisplayProfile` (`1..=1_000_000`). */
+  /** Highest revision of the self-signed `SignedDisplayProfile` this browser has published. */
   displayProfileRev: number;
+  /**
+   * What this key last said about itself from this browser (signed statements): its one-line
+   * introduction and its picture, with their revisions. Kept so that they show at once and
+   * without asking a node. `null`: nothing published from here.
+   */
+  bio: string | null;
+  bioRev: number;
+  avatar: AvatarBody | null;
+  avatarRev: number;
+  /**
+   * The key was switched off for the whole network (a signed `account` statement): nodes take no
+   * new segments or votes of it. Learned from the network when the key is imported or looked at.
+   */
+  deactivated: boolean;
+  accountRev: number;
+}
+
+/** An identity that has published nothing yet. */
+export function freshIdentity(masterSeedHex: string, displayName: string | null = null): StoredIdentity {
+  return {
+    masterSeedHex,
+    displayName,
+    displayProfileRev: displayName ? 1 : 0,
+    bio: null,
+    bioRev: 0,
+    avatar: null,
+    avatarRev: 0,
+    deactivated: false,
+    accountRev: 0,
+  };
+}
+
+/** What settings of older versions carried along, before the identity had a place of its own. */
+export const LEGACY_IDENTITY_FIELDS = ['masterSeedHex', 'displayName', 'displayProfileRev'] as const;
+
+/** Settings a page script may not change: they decide where requests go. */
+export const NETWORK_SETTING_FIELDS = [
+  'activeNetwork',
+  'customNetworks',
+  'customNodes',
+  'pinnedNodeUrl',
+  'useCommunityNodes',
+] as const;
+
+export function createEmptyIdentity(): StoredIdentity {
+  return readStoredIdentity(undefined);
+}
+
+/** Reads an identity from stored data of any version, with safe values for what is missing. */
+export function readStoredIdentity(raw: Partial<StoredIdentity> | undefined): StoredIdentity {
+  return {
+    masterSeedHex: typeof raw?.masterSeedHex === 'string' ? raw.masterSeedHex : null,
+    displayName: typeof raw?.displayName === 'string' ? raw.displayName : null,
+    displayProfileRev: rev(raw?.displayProfileRev),
+    bio: typeof raw?.bio === 'string' ? raw.bio : null,
+    bioRev: rev(raw?.bioRev),
+    avatar:
+      raw?.avatar && typeof raw.avatar.palette === 'string' && typeof raw.avatar.pixels === 'string'
+        ? { palette: raw.avatar.palette, pixels: raw.avatar.pixels }
+        : null,
+    avatarRev: rev(raw?.avatarRev),
+    deactivated: raw?.deactivated === true,
+    accountRev: rev(raw?.accountRev),
+  };
+}
+
+function rev(value: unknown): number {
+  return typeof value === 'number' && value >= 0 ? Math.trunc(value) : 0;
 }
 
 export interface MeshPoolState {
@@ -68,11 +153,17 @@ export interface MeshPoolState {
 
 export const STORAGE_KEYS = {
   SETTINGS: 'bsb_mesh_settings_v2',
-  MESH_POOL: 'bsb_mesh_pool_v2',
+  /** The one identity of versions before the list of identities; moved into `KEYRING` when found. */
+  IDENTITY: 'bsb_mesh_identity_v1',
+  /** The identities this browser holds, and which of them is in use (`storage/keyring.ts`). */
+  KEYRING: 'bsb_mesh_keyring_v1',
+  MESH_POOL: 'bsb_mesh_pool_v3',
   LOCAL_STATS: 'bsb_mesh_local_stats_v1',
   VOTE_REVS: 'bsb_mesh_vote_revs_v1',
   DRAFTS: 'bsb_mesh_drafts_v1',
   USER_VOTES: 'bsb_mesh_user_votes_v1',
+  /** The network's announcements as last received, and which of them the user closed. */
+  ANNOUNCEMENTS: 'bsb_mesh_announcements_v1',
 } as const;
 
 export const DEFAULT_CATEGORY_BEHAVIORS: Record<BuiltinCategory, CategoryBehavior> = {
@@ -99,11 +190,12 @@ export const DEFAULT_CATEGORY_BEHAVIORS: Record<BuiltinCategory, CategoryBehavio
 export function createDefaultSettings(): ExtensionSettings {
   return {
     enabled: true,
-    locale: 'zh-CN',
+    locale: 'auto',
     activeNetwork: MAINNET_PROFILE,
     customNetworks: [],
     customNodes: [],
     pinnedNodeUrl: null,
+    useCommunityNodes: false,
     enabledSites: {
       Bilibili: true,
       YouTube: true,
@@ -119,9 +211,6 @@ export function createDefaultSettings(): ExtensionSettings {
     whitelistedChannels: [],
     trackSkipViews: true,
     keybinds: { ...DEFAULT_KEYBINDS },
-    masterSeedHex: null,
-    displayName: null,
-    displayProfileRev: 0,
   };
 }
 
@@ -134,18 +223,25 @@ export function createDefaultLocalStats(): LocalStats {
 
 /** Merges persisted partial settings safely with defaults across version upgrades. */
 export function mergeSettingsWithDefaults(
-  raw: Partial<ExtensionSettings> | undefined,
+  stored: Partial<ExtensionSettings> | undefined,
 ): ExtensionSettings {
   const defaults = createDefaultSettings();
-  if (!raw) {
+  if (!stored) {
     return defaults;
+  }
+  // Settings never carry the identity, whatever an older version stored in them.
+  const raw: Partial<ExtensionSettings> = { ...stored };
+  for (const field of LEGACY_IDENTITY_FIELDS) {
+    delete (raw as Record<string, unknown>)[field];
   }
   return {
     ...defaults,
     ...raw,
+    locale: typeof raw.locale === 'string' ? raw.locale : defaults.locale,
     activeNetwork: raw.activeNetwork?.networkId ? raw.activeNetwork : defaults.activeNetwork,
     customNetworks: Array.isArray(raw.customNetworks) ? raw.customNetworks : defaults.customNetworks,
     customNodes: Array.isArray(raw.customNodes) ? raw.customNodes : defaults.customNodes,
+    useCommunityNodes: raw.useCommunityNodes === true,
     enabledSites: {
       ...defaults.enabledSites,
       ...(raw.enabledSites ?? {}),
@@ -173,9 +269,5 @@ export function mergeSettingsWithDefaults(
       ...defaults.keybinds,
       ...(raw.keybinds ?? {}),
     },
-    displayProfileRev:
-      typeof raw.displayProfileRev === 'number' && raw.displayProfileRev >= 0
-        ? Math.trunc(raw.displayProfileRev)
-        : 0,
   };
 }

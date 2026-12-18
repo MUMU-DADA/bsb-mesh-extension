@@ -25,30 +25,43 @@ export interface PlayerControlState {
   };
 }
 
+const SVG_ATTRS =
+  'style="display:block;flex-shrink:0;" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
+
+/** The mark of bsb-mesh in one colour: three nodes holding one in their middle. */
 function makeMeshIconSvg(size: number): string {
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="display:block;flex-shrink:0;" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="7" r="2.4"/><circle cx="18" cy="7" r="2.4"/><circle cx="12" cy="17.5" r="2.4"/><line x1="8.1" y1="8.3" x2="10.8" y2="15.3"/><line x1="15.9" y1="8.3" x2="13.2" y2="15.3"/><line x1="8.4" y1="7" x2="15.6" y2="7"/></svg>`;
+  return `<svg viewBox="1 -0.5 24 24" width="${size}" height="${size}" ${SVG_ATTRS}><path d="M13 4.5 5 18.5h16zM13 4.5v9.3M5 18.5l8-4.7 8 4.7" stroke-width="1.5" opacity="0.6"/><circle cx="13" cy="4.5" r="2.3" fill="currentColor" stroke="none"/><circle cx="5" cy="18.5" r="2.3" fill="currentColor" stroke="none"/><circle cx="21" cy="18.5" r="2.3" fill="currentColor" stroke="none"/><circle cx="13" cy="13.8" r="2" fill="currentColor" stroke="none"/></svg>`;
 }
 
+/** "Start a mark": a ring with a dot. */
 function makeMarkIdleSvg(size: number): string {
   const s = Math.max(15, size - 1);
-  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" style="display:block;flex-shrink:0;" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.8" fill="currentColor"/></svg>`;
+  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" ${SVG_ATTRS}><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.8" fill="currentColor" stroke="none"/></svg>`;
 }
 
+/** "End the mark": a ring with a square. */
 function makeMarkActiveSvg(size: number): string {
   const s = Math.max(15, size - 1);
-  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" style="display:block;flex-shrink:0;" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.4" fill="currentColor"/></svg>`;
+  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" ${SVG_ATTRS}><circle cx="12" cy="12" r="8"/><rect x="8.7" y="8.7" width="6.6" height="6.6" rx="1.4" fill="currentColor" stroke="none"/></svg>`;
 }
 
+/** "Jump to the highlight": a bolt. */
 function makePoiIconSvg(size: number): string {
   const s = Math.max(15, size - 2);
-  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" style="display:block;flex-shrink:0;" fill="currentColor"><path d="M13 2L4.5 13.5h5.8L9 22l9.5-12h-5.8L13 2z"/></svg>`;
+  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" style="display:block;flex-shrink:0;" fill="currentColor"><path d="M13 2 4.5 13.5h5.8L9 22l9.5-12h-5.8z"/></svg>`;
 }
 
+const IDLE_COLOR = 'rgba(255,255,255,0.88)';
+const HIGHLIGHT_COLOR = '#fbb315';
+const MARKING_COLOR = '#f0585a';
+const COUNT_COLOR = '#338ced';
+const DRAFT_COLOR = '#fbb315';
+
 /**
- * Injects native-feeling bsb-mesh buttons into the host player's control bar:
- * - Highlight jump button (only visible when video has a POI highlight)
- * - Start / End segment mark button (morphs into red stop square while marking)
- * - Segments & Submit drawer toggle button (with green count badge or amber draft indicator)
+ * Puts three buttons into the site player's own control bar, sized like the site's:
+ * - jump to the highlight (only when the video has one),
+ * - start / end a mark (red, with a square, while marking),
+ * - open the panel (with the number of segments, or of segments waiting to be submitted).
  */
 export function syncPlayerControlButtons(
   controlsBar: HTMLElement | null,
@@ -71,7 +84,7 @@ export function syncPlayerControlButtons(
 
     const setupBtn = (btn: HTMLButtonElement) => {
       btn.style.cssText =
-        'position:relative;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:rgba(255,255,255,0.88);cursor:pointer;padding:0;margin:0;border-radius:6px;line-height:1;box-sizing:border-box;transition:background 0.15s ease,color 0.15s ease,transform 0.12s ease;';
+        'position:relative;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:rgba(255,255,255,0.88);cursor:pointer;outline-offset:-2px;padding:0;margin:0;border-radius:6px;line-height:1;box-sizing:border-box;transition:background 0.15s ease,color 0.15s ease,transform 0.12s ease;';
       btn.addEventListener('mouseenter', () => {
         if (btn.dataset.bsbActive !== '1') {
           btn.style.background = 'rgba(255,255,255,0.14)';
@@ -82,7 +95,7 @@ export function syncPlayerControlButtons(
         if (btn.dataset.bsbActive !== '1') {
           btn.style.background = 'transparent';
           btn.style.color =
-            btn.dataset.bsbRole === 'poi' ? '#ff4da6' : 'rgba(255,255,255,0.88)';
+            btn.dataset.bsbRole === 'poi' ? HIGHLIGHT_COLOR : IDLE_COLOR;
         }
       });
     };
@@ -91,7 +104,7 @@ export function syncPlayerControlButtons(
     poiBtn.type = 'button';
     poiBtn.dataset.bsbRole = 'poi';
     setupBtn(poiBtn);
-    poiBtn.style.color = '#ff4da6';
+    poiBtn.style.color = HIGHLIGHT_COLOR;
     poiBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       handlers.onJumpPoi();
@@ -116,7 +129,7 @@ export function syncPlayerControlButtons(
     const badge = document.createElement('span');
     badge.dataset.bsbBadge = '1';
     badge.style.cssText =
-      'display:none;position:absolute;min-width:13px;height:13px;padding:0 3px;border-radius:999px;background:#10b981;color:#fff;font-size:9px;font-weight:700;line-height:13px;text-align:center;box-sizing:border-box;box-shadow:0 1px 3px rgba(0,0,0,0.45);pointer-events:none;';
+      'display:none;position:absolute;min-width:13px;height:13px;padding:0 3px;border-radius:999px;background:#338ced;color:#fff;font-size:9px;font-weight:700;font-family:system-ui,-apple-system,sans-serif;line-height:13px;text-align:center;box-sizing:border-box;box-shadow:0 1px 3px rgba(0,0,0,0.45);pointer-events:none;';
     panelBtn.appendChild(panelIcon);
     panelBtn.appendChild(badge);
     panelBtn.addEventListener('click', (e) => {
@@ -151,8 +164,8 @@ export function syncPlayerControlButtons(
     markBtn.dataset.bsbActive = state.isMarking ? '1' : '0';
     markBtn.title = state.isMarking ? state.tooltips.markEnd : state.tooltips.markStart;
     markBtn.innerHTML = state.isMarking ? makeMarkActiveSvg(iconSize) : makeMarkIdleSvg(iconSize);
-    markBtn.style.color = state.isMarking ? '#fb7185' : 'rgba(255,255,255,0.88)';
-    markBtn.style.background = state.isMarking ? 'rgba(244,63,94,0.24)' : 'transparent';
+    markBtn.style.color = state.isMarking ? MARKING_COLOR : IDLE_COLOR;
+    markBtn.style.background = state.isMarking ? 'rgba(240,88,90,0.22)' : 'transparent';
   }
 
   const panelBtn = wrapper.querySelector<HTMLButtonElement>('[data-bsb-role="panel"]');
@@ -172,11 +185,13 @@ export function syncPlayerControlButtons(
     badge.style.right = compact ? '-2px' : '1px';
     if (state.draftCount > 0) {
       badge.textContent = `+${state.draftCount}`;
-      badge.style.background = '#f59e0b';
+      badge.style.background = DRAFT_COLOR;
+      badge.style.color = '#1c1400';
       badge.style.display = 'inline-block';
     } else if (state.segmentCount > 0) {
       badge.textContent = String(state.segmentCount > 99 ? '99+' : state.segmentCount);
-      badge.style.background = '#10b981';
+      badge.style.background = COUNT_COLOR;
+      badge.style.color = '#fff';
       badge.style.display = 'inline-block';
     } else {
       badge.style.display = 'none';

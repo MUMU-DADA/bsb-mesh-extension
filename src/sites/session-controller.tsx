@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { formatTime } from '../core/categories';
 import { DEFAULT_VIDEO_FPS, FrameRateDetector, stepByFrames } from '../core/frame-timing';
 import { isEditableEventTarget, matchesKeybind } from '../core/keybinds';
 import { makePreviewKey, PlaybackEngine, type PreviewMode } from '../core/playback-engine';
@@ -12,11 +13,13 @@ import type {
 import { getMessages } from '../i18n';
 import type {
   FetchSegmentsResponse,
+  LockReasonsResponse,
   SubmitSegmentsResponse,
   TabContentRequest,
   TabVideoStateResponse,
   VoteSegmentResponse,
 } from '../messaging/protocol';
+import { answerWith, ask } from '../messaging/channel';
 import {
   createDefaultSettings,
   mergeSettingsWithDefaults,
@@ -34,6 +37,7 @@ import {
 import {
   clearNetDurationBadge,
   clearProgressBarOverlay,
+  hasProgressBarOverlay,
   renderProgressBarOverlay,
   syncNetDurationBadge,
 } from '../ui/progress-overlay';
@@ -47,8 +51,6 @@ import type {
 
 const OVERLAY_HOST_ID = 'bsb-mesh-overlay-host';
 const ALL_ACTIONS: ActionType[] = ['skip', 'mute', 'full', 'poi', 'chapter'];
-const MAX_PERSISTED_DRAFT_VIDEOS = 40;
-const DRAFT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
  * Site-agnostic playback & player-UI coordinator.
@@ -65,7 +67,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
   let videoEl: PlayableVideoElement | null = null;
   let playerContainer: HTMLElement | null = null;
+  /** The video as the page's address named it when it was last looked at. */
+  let lastBaseKey = '';
   let progressHost: HTMLElement | null = null;
+  /** The thin bar some players show while their controls are hidden. */
+  let miniProgressHost: HTMLElement | null = null;
   let progressHoverTarget: HTMLElement | null = null;
   let durationDisplayEl: HTMLElement | null = null;
   let controlsBar: HTMLElement | null = null;
@@ -79,6 +85,8 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
   let lockedCategories: SegmentCategory[] = [];
   let lockReasons: Partial<Record<SegmentCategory, string>> = {};
+  /** The video whose lock reasons were asked for (once per video, and only with the panel open). */
+  let lockReasonsAskedFor: string | null = null;
   let userVotes: Record<string, 'up' | 'down'> = {};
   let channelInfo: ChannelInfo | null = null;
   let sourceNodeName: string | undefined;
@@ -134,37 +142,22 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   const getMediaDraftKey = (ctx: MediaContext | null): string | null =>
     ctx ? `${adapter.service}|${ctx.videoId}|${adapter.usesCid ? (ctx.cid ?? '') : ''}` : null;
 
+  // Drafts are kept by the background worker: a page script has no access to the extension's
+  // storage (so that nothing in a web page can get at the user's identity).
   const persistDraftsForCurrentMedia = async () => {
     const key = getMediaDraftKey(media);
     if (!key) return;
     try {
-      const stored = await browser.storage.local.get(STORAGE_KEYS.DRAFTS);
-      const map = (stored[STORAGE_KEYS.DRAFTS] as Record<string, PersistedVideoDrafts> | undefined) ?? {};
-      const now = Date.now();
-      // Prune expired entries
-      for (const k of Object.keys(map)) {
-        if (!map[k] || now - map[k]!.updatedAt > DRAFT_TTL_MS) {
-          delete map[k];
-        }
-      }
-      if (drafts.length === 0 && pendingMarkStart === null) {
-        delete map[key];
-      } else {
-        map[key] = {
-          drafts: [...drafts],
-          pendingMarkStart,
-          updatedAt: now,
-        };
-        const entries = Object.entries(map).sort((a, b) => b[1].updatedAt - a[1].updatedAt);
-        if (entries.length > MAX_PERSISTED_DRAFT_VIDEOS) {
-          for (const [oldKey] of entries.slice(MAX_PERSISTED_DRAFT_VIDEOS)) {
-            delete map[oldKey];
-          }
-        }
-      }
-      await browser.storage.local.set({ [STORAGE_KEYS.DRAFTS]: map });
+      await ask({
+        type: 'SAVE_DRAFTS',
+        key,
+        value:
+          drafts.length === 0 && pendingMarkStart === null
+            ? null
+            : { drafts: [...drafts], pendingMarkStart, updatedAt: Date.now() },
+      });
     } catch {
-      // Ignore storage write errors during extension reload.
+      // Ignore errors during extension reload.
     }
   };
 
@@ -172,11 +165,12 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     const key = getMediaDraftKey(media);
     if (!key) return;
     try {
-      const stored = await browser.storage.local.get(STORAGE_KEYS.DRAFTS);
+      const saved = (await ask({ type: 'LOAD_DRAFTS', key })) as
+        | PersistedVideoDrafts
+        | null
+        | undefined;
       if (gen !== loadGeneration) return;
-      const map = (stored[STORAGE_KEYS.DRAFTS] as Record<string, PersistedVideoDrafts> | undefined) ?? {};
-      const saved = map[key];
-      if (!saved || Date.now() - saved.updatedAt > DRAFT_TTL_MS) return;
+      if (!saved || !Array.isArray(saved.drafts)) return;
       drafts = Array.isArray(saved.drafts) ? saved.drafts : [];
       pendingMarkStart = typeof saved.pendingMarkStart === 'number' ? saved.pendingMarkStart : null;
       // Restored queued skip/mute drafts already passed preview when originally queued.
@@ -228,7 +222,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     armPrecisionTimer(true);
     renderOverlay();
     try {
-      await browser.runtime.sendMessage({
+      await ask({
         type: 'SAVE_SETTINGS',
         patch: { whitelistedChannels: nextList },
       });
@@ -382,11 +376,12 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     if (!res) return;
     seekVideo(res.targetTime);
     const saved = Math.max(0, res.segment.segment[1] - res.segment.segment[0]);
-    void browser.runtime.sendMessage({
+    void ask({
       type: 'RECORD_LOCAL_SKIP',
       savedSeconds: saved,
       uuid: res.segment.UUID,
-    });
+      service: adapter.service,
+    }).catch(() => undefined);
     setTransientToast({ kind: 'auto_skipped', segment: res.segment }, settings.noticeDurationMs);
   };
 
@@ -411,7 +406,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     armPrecisionTimer(true);
     const t = getMessages(settings.locale);
     setTransientToast(
-      { kind: 'info', message: mode === 'mute' ? t.previewingMuteNotice : t.previewingNotice },
+      { kind: 'info', message: mode === 'mute' ? t.player.previewingMute : t.player.previewing },
       2_500,
     );
   };
@@ -452,7 +447,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
 
     try {
-      const res = (await browser.runtime.sendMessage({
+      const res = (await ask({
         type: 'VOTE_SEGMENT',
         service: adapter.service,
         uuid,
@@ -488,11 +483,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
 
   const handleSubmitDrafts = async (): Promise<{ ok: boolean; count?: number; error?: string }> => {
     if (!media || drafts.length === 0) {
-      return { ok: false, error: 'No draft segments queued' };
+      return { ok: false, error: getMessages(settings.locale).player.nothingToSubmit };
     }
     const duration = videoEl && Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
     try {
-      const res = (await browser.runtime.sendMessage({
+      const res = (await ask({
         type: 'SUBMIT_SEGMENTS',
         service: adapter.service,
         videoId: media.videoId,
@@ -596,6 +591,36 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
   };
 
+  /**
+   * The reasons need the video ID itself, not a hash prefix, so they are only fetched once the user
+   * has opened the panel (where the submission form shows them), and only if something is locked.
+   */
+  const loadLockReasonsIfWanted = async () => {
+    const target = media;
+    if (!drawerOpen || !target || lockedCategories.length === 0) return;
+    const key = `${target.videoId}|${lockedCategories.join(',')}`;
+    if (lockReasonsAskedFor === key) return;
+    lockReasonsAskedFor = key;
+    const gen = loadGeneration;
+    try {
+      const res = (await ask({
+        type: 'FETCH_LOCK_REASONS',
+        service: adapter.service,
+        videoId: target.videoId,
+        categories: [...lockedCategories],
+      })) as LockReasonsResponse | undefined;
+      if (gen !== loadGeneration || lockReasonsAskedFor !== key) return;
+      if (!res?.ok) {
+        lockReasonsAskedFor = null;
+        return;
+      }
+      lockReasons = res.lockReasons;
+      renderOverlay();
+    } catch {
+      lockReasonsAskedFor = null;
+    }
+  };
+
   const renderOverlay = () => {
     if (!isSiteEnabled() || !media) {
       if (shadowMount) {
@@ -603,6 +628,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       }
       return;
     }
+    void loadLockReasonsIfWanted();
     ensureOverlayMount();
     if (!shadowMount) return;
 
@@ -763,6 +789,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       clearProgressBarOverlay(progressHost);
     }
     progressHost = nextHost;
+    const nextMini = adapter.findMiniProgressBarHost?.(document) ?? null;
+    if (miniProgressHost && miniProgressHost !== nextMini) {
+      clearProgressBarOverlay(miniProgressHost);
+    }
+    miniProgressHost = nextMini;
     bindProgressHover();
 
     const isAd = adapter.isAdPlaying(document);
@@ -774,22 +805,30 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     const colorSig = Object.entries(settings.categoryColors)
       .map(([k, v]) => `${k}:${v}`)
       .join(',');
-    const sig = `${enabled}|${isAd ? 1 : 0}|${Math.round(duration * 10)}|${visible.length}|${drafts.length}|${pendingMarkStart !== null ? Math.round(currentTime) : 'n'}|${progressHost ? 1 : 0}|${colorSig}`;
-    if (!force && sig === lastProgressSignature) {
+    const sig = `${enabled}|${isAd ? 1 : 0}|${Math.round(duration * 10)}|${visible.length}|${drafts.length}|${pendingMarkStart !== null ? Math.round(currentTime) : 'n'}|${progressHost ? 1 : 0}|${miniProgressHost ? 1 : 0}|${colorSig}`;
+    // A player may rebuild a bar and throw our marks away with it: then they are drawn again.
+    const marksGone =
+      enabled &&
+      duration > 0 &&
+      ((progressHost !== null && !hasProgressBarOverlay(progressHost)) ||
+        (miniProgressHost !== null && !hasProgressBarOverlay(miniProgressHost)));
+    if (!force && !marksGone && sig === lastProgressSignature) {
       return;
     }
     lastProgressSignature = sig;
 
-    renderProgressBarOverlay(
-      progressHost,
-      duration,
-      visible,
-      drafts,
-      pendingMarkStart,
-      currentTime,
-      enabled,
-      settings.categoryColors,
-    );
+    for (const host of [progressHost, miniProgressHost]) {
+      renderProgressBarOverlay(
+        host,
+        duration,
+        visible,
+        drafts,
+        pendingMarkStart,
+        currentTime,
+        enabled,
+        settings.categoryColors,
+      );
+    }
   };
 
   const syncNetDuration = (force = false) => {
@@ -814,6 +853,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       summary.netDuration,
       summary.autoSkippedSeconds,
       enabled,
+      getMessages(settings.locale).player.netDurationTip(formatTime(summary.autoSkippedSeconds)),
     );
   };
 
@@ -836,13 +876,16 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
           iconSize: 19,
           margin: '0 6px',
         };
-    const sig = `${enabled}|${count}|${drafts.length}|${pendingMarkStart !== null ? 1 : 0}|${hasPoi ? 1 : 0}|${settings.locale}|${controlsBar ? 1 : 0}|${metrics.buttonWidth}x${metrics.buttonHeight}|${metrics.alignSelf}`;
+    const sig = `${enabled}|${count}|${drafts.length}|${pendingMarkStart !== null ? 1 : 0}|${hasPoi ? 1 : 0}|${settings.locale}|${settings.keybinds.toggleMark}|${settings.keybinds.togglePanel}|${settings.keybinds.skipOrPoi}|${controlsBar ? 1 : 0}|${metrics.buttonWidth}x${metrics.buttonHeight}|${metrics.alignSelf}`;
     if (!force && sig === lastControlsSignature) {
       return;
     }
     lastControlsSignature = sig;
 
-    const t = getMessages(settings.locale);
+    const p = getMessages(settings.locale).player;
+    const kb = settings.keybinds;
+    const tip = (text: string, key: string) =>
+      `bsb-mesh · ${text}${key ? p.shortcut(key) : ''}`;
     syncPlayerControlButtons(
       controlsBar,
       {
@@ -857,10 +900,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         margin: metrics.margin,
         enabled,
         tooltips: {
-          markStart: t.ctrlTooltipMarkStart,
-          markEnd: t.ctrlTooltipMarkEnd,
-          panel: t.ctrlTooltipPanel,
-          poi: t.ctrlTooltipPoi,
+          markStart: tip(p.tipMarkStart, kb.toggleMark),
+          markEnd: tip(p.tipMarkEnd, kb.toggleMark),
+          panel: tip(p.tipPanel, kb.togglePanel),
+          poi: tip(p.tipHighlight, kb.skipOrPoi),
         },
       },
       {
@@ -988,6 +1031,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       restoreAudioIfMuted(engine.setSegments([], settings.categoryBehaviors));
       lockedCategories = [];
       lockReasons = {};
+      lockReasonsAskedFor = null;
       userVotes = {};
       syncProgressBar(true);
       syncControls(true);
@@ -998,7 +1042,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
 
     try {
-      const res = (await browser.runtime.sendMessage({
+      const res = (await ask({
         type: 'FETCH_SEGMENTS',
         service: adapter.service,
         videoId: target.videoId,
@@ -1017,13 +1061,15 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         sourceNodeName = res.nodeName;
         sourceRttMs = res.rttMs;
         lockedCategories = res.lockedCategories ?? [];
-        lockReasons = res.lockReasons ?? {};
+        lockReasons = {};
+        lockReasonsAskedFor = null;
         userVotes = res.userVotes ?? {};
         restoreAudioIfMuted(engine.setSegments(res.segments, settings.categoryBehaviors));
       } else {
         restoreAudioIfMuted(engine.setSegments([], settings.categoryBehaviors));
         lockedCategories = [];
         lockReasons = {};
+        lockReasonsAskedFor = null;
         userVotes = {};
       }
       syncEngineOptions();
@@ -1045,8 +1091,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       return;
     }
     const base = adapter.extractMediaContext(url, document);
+    // What the address says, before it is refined: refining may change the video's name itself
+    // (a bangumi episode becomes its BV number), so the address is compared with the address.
     const baseKey = base ? `${base.videoId}|${base.partIndex ?? ''}|${base.cid ?? ''}` : '';
-    const prevKey = media ? `${media.videoId}|${media.partIndex ?? ''}|${media.cid ?? ''}` : '';
+    const prevKey = lastBaseKey;
+    lastBaseKey = baseKey;
 
     if (!base) {
       if (media !== null) {
@@ -1059,6 +1108,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         detectedFps = null;
         channelInfo = null;
         lockReasons = {};
+        lockReasonsAskedFor = null;
         userVotes = {};
         fpsDetector.reset();
         resetActivePreview();
@@ -1090,6 +1140,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     detectedFps = null;
     channelInfo = null;
     lockReasons = {};
+    lockReasonsAskedFor = null;
     userVotes = {};
     fpsDetector.reset();
     resetActivePreview();
@@ -1104,9 +1155,26 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     renderOverlay();
 
     if (adapter.resolveMediaContext) {
+      // Until the video has its real name nothing is asked, shown or submitted under the other.
+      if (base.provisional) {
+        media = null;
+      }
       const resolved = await adapter.resolveMediaContext(base, document);
       if (gen !== loadGeneration) return;
       media = resolved;
+      if (!resolved) {
+        lastBaseKey = '';
+        syncProgressBar(true);
+        syncControls(true);
+        syncNetDuration(true);
+        renderOverlay();
+        return;
+      }
+      refreshChannelInfoFromDom();
+      syncProgressBar(true);
+      syncControls(true);
+      syncNetDuration(true);
+      renderOverlay();
     }
 
     await Promise.all([loadSegmentsForCurrentMedia(false), restoreDraftsForCurrentMedia(gen)]);
@@ -1139,11 +1207,12 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         result.autoSkipped.actionType === 'poi'
           ? Math.max(0, result.autoSkipped.segment[0])
           : Math.max(0, result.autoSkipped.segment[1] - result.autoSkipped.segment[0]);
-      void browser.runtime.sendMessage({
+      void ask({
         type: 'RECORD_LOCAL_SKIP',
         savedSeconds: saved,
         uuid: result.autoSkipped.UUID,
-      });
+        service: adapter.service,
+      }).catch(() => undefined);
       if (settings.showSkipNotice) {
         setTransientToast(
           { kind: 'auto_skipped', segment: result.autoSkipped },
@@ -1164,7 +1233,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       previewingKey = null;
       verifiedPreviewKeys.add(result.previewCompleted.key);
       const t = getMessages(settings.locale);
-      setTransientToast({ kind: 'info', message: t.previewVerifiedNotice }, 2_200);
+      setTransientToast({ kind: 'info', message: t.player.previewDone }, 2_200);
       rendered = true;
     } else if (result.previewCancelled) {
       if (previewingKey !== null) {
@@ -1321,9 +1390,14 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
   };
 
-  const onRuntimeMessage = (message: unknown): Promise<unknown> | undefined => {
+  // Wrapped in `answerWith`: older Chrome and Edge drop an answer that is returned as a Promise.
+  const onRuntimeMessage = answerWith((message: unknown): Promise<unknown> | undefined => {
     const req = message as TabContentRequest | undefined;
     if (!req || typeof req !== 'object' || !('type' in req)) {
+      return undefined;
+    }
+    if (req.type === 'SETTINGS_CHANGED') {
+      applySettings(req.settings);
       return undefined;
     }
     if (!media) {
@@ -1333,14 +1407,22 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       refreshChannelInfoFromDom();
       const duration = videoEl && Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
       const net = engine.computeNetDuration(duration);
+      const visible = engine.getVisibleSegments();
       const reply: TabVideoStateResponse = {
         active: true,
         service: adapter.service,
         videoId: media.videoId,
         cid: media.cid,
-        segmentCount: engine.getVisibleSegments().length,
+        segmentCount: visible.length,
         autoSkippedSeconds: net.autoSkippedSeconds,
         netDurationSeconds: net.netDuration,
+        durationSeconds: duration,
+        segments: visible.slice(0, 200).map((seg) => ({
+          start: seg.segment[0],
+          end: seg.segment[1],
+          category: seg.category,
+          actionType: seg.actionType,
+        })),
         channelId: channelInfo?.id,
         channelName: channelInfo?.name,
         channelWhitelisted: isChannelWhitelisted(),
@@ -1364,16 +1446,9 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       return Promise.resolve({ ok: true });
     }
     return undefined;
-  };
+  });
 
-  const onStorageChanged = (
-    changes: Record<string, { newValue?: unknown }>,
-    areaName: string,
-  ) => {
-    if (areaName !== 'local' || !changes[STORAGE_KEYS.SETTINGS]) {
-      return;
-    }
-    const raw = changes[STORAGE_KEYS.SETTINGS]?.newValue as Partial<ExtensionSettings> | undefined;
+  const applySettings = (raw: Partial<ExtensionSettings> | undefined) => {
     settings = mergeSettingsWithDefaults(raw);
     engine.updateBehaviors(settings.categoryBehaviors);
     syncEngineOptions();
@@ -1384,9 +1459,21 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     renderOverlay();
   };
 
+  // The background worker tells the page when settings change (`SETTINGS_CHANGED`). Where the
+  // browser still lets page scripts watch the extension's storage, that works as well.
+  const onStorageChanged = (
+    changes: Record<string, { newValue?: unknown }>,
+    areaName: string,
+  ) => {
+    if (areaName !== 'local' || !changes[STORAGE_KEYS.SETTINGS]) {
+      return;
+    }
+    applySettings(changes[STORAGE_KEYS.SETTINGS]?.newValue as Partial<ExtensionSettings> | undefined);
+  };
+
   void (async () => {
     try {
-      const stored = (await browser.runtime.sendMessage({
+      const stored = (await ask({
         type: 'GET_SETTINGS',
       })) as ExtensionSettings | undefined;
       settings = mergeSettingsWithDefaults(stored);
@@ -1403,7 +1490,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   });
   const tickTimer = window.setInterval(tick, 100);
   window.addEventListener('keydown', onKeyDown, true);
-  browser.storage.onChanged.addListener(onStorageChanged);
+  try {
+    browser.storage.onChanged.addListener(onStorageChanged);
+  } catch {
+    // Storage is closed to page scripts here.
+  }
   browser.runtime.onMessage.addListener(onRuntimeMessage);
 
   return () => {
@@ -1416,7 +1507,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     clearPrecisionTimer();
     clearToast();
     window.removeEventListener('keydown', onKeyDown, true);
-    browser.storage.onChanged.removeListener(onStorageChanged);
+    try {
+      browser.storage.onChanged.removeListener(onStorageChanged);
+    } catch {
+      // See above.
+    }
     browser.runtime.onMessage.removeListener(onRuntimeMessage);
     if (videoEl) {
       stopVideoFrameLoop(videoEl);
@@ -1432,6 +1527,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       progressHoverTarget.removeEventListener('mouseleave', onProgressMouseLeave);
     }
     clearProgressBarOverlay(progressHost);
+    clearProgressBarOverlay(miniProgressHost);
     clearNetDurationBadge(durationDisplayEl);
     clearPlayerControlButtons(controlsBar);
     playerContainer?.querySelector(`#${OVERLAY_HOST_ID}`)?.remove();

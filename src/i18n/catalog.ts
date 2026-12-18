@@ -1,0 +1,415 @@
+import type { ActionType, CategoryBehavior } from '../core/types';
+
+/**
+ * Every text the extension shows, in one language. A new language is a new file that fulfils this
+ * type (the compiler names what is missing) plus one line in `index.ts`.
+ */
+export interface MessageCatalog {
+  /** Texts the extension's own pages share. */
+  common: {
+    appName: string;
+    tagline: string;
+    cancel: string;
+    copy: string;
+    copied: string;
+    remove: string;
+    show: string;
+    hide: string;
+    saved: string;
+    failed: string;
+    close: string;
+    /** What the anchor nodes of the network announce. */
+    announcement: {
+      from: (anchorName: string) => string;
+      details: string;
+      dismiss: string;
+      levels: Record<'info' | 'maintenance' | 'critical', string>;
+    };
+    /** How a site is called in this language; a site that is missing here shows its own name. */
+    siteNames: Record<string, string>;
+  };
+  /** A length of time in words: `seconds(42)`, `minutes(3, 20)`, `hours(2, 14)`. */
+  duration: {
+    seconds: (s: number) => string;
+    minutes: (m: number, s: number) => string;
+    hours: (h: number, m: number) => string;
+  };
+  popup: {
+    masterSwitch: string;
+    paused: string;
+    pausedHint: string;
+    thisVideo: string;
+    segmentCount: (n: number) => string;
+    autoSkips: (time: string) => string;
+    wholeVideo: (category: string) => string;
+    noSegments: string;
+    noSegmentsHint: string;
+    noVideoTitle: string;
+    noVideoHint: string;
+    siteOff: (site: string) => string;
+    openPanel: string;
+    mark: string;
+    markFinish: string;
+    reload: string;
+    keepCreator: string;
+    /** The same in full, for the tooltip and for screen readers. */
+    keepCreatorLong: string;
+    statSkips: string;
+    statSaved: string;
+    netReady: (n: number) => string;
+    netDown: string;
+    netNone: string;
+    netNeedsAccess: string;
+    settings: string;
+  };
+  options: {
+    title: string;
+    nav: {
+      general: string;
+      categories: string;
+      shortcuts: string;
+      creators: string;
+      network: string;
+      identity: string;
+      privacy: string;
+      backup: string;
+      about: string;
+    };
+    general: {
+      enable: string;
+      enableHint: string;
+      language: string;
+      languageAuto: string;
+      playerTitle: string;
+      showProgress: string;
+      showProgressHint: string;
+      showFullLabels: string;
+      showFullLabelsHint: string;
+      showButtons: string;
+      showButtonsHint: string;
+      showNotice: string;
+      showNoticeHint: string;
+      noticeDuration: string;
+      minDuration: string;
+      minDurationHint: string;
+      seconds: string;
+      sitesTitle: string;
+    };
+    categories: {
+      intro: string;
+      groups: { skip: string; highlight: string; chapter: string; full_label: string };
+      onlyOn: (site: string) => string;
+      changeColor: string;
+      resetColor: string;
+    };
+    shortcuts: {
+      intro: string;
+      recording: string;
+      unset: string;
+      clear: string;
+      labels: {
+        skipOrPoi: string;
+        undoSkip: string;
+        toggleMark: string;
+        togglePanel: string;
+        stepFrameBack: string;
+        stepFrameForward: string;
+      };
+    };
+    creators: {
+      intro: string;
+      empty: string;
+    };
+    network: {
+      intro: string;
+      recheck: string;
+      checking: string;
+      stateOk: string;
+      stateIdle: string;
+      stateFail: string;
+      stateNotUsed: string;
+      stateNeedsAccess: string;
+      roleAnchor: string;
+      roleCommunity: string;
+      roleOwn: string;
+      version: (v: string) => string;
+      pin: string;
+      unpin: string;
+      pinned: string;
+      grant: string;
+      grantHint: string;
+      community: string;
+      communityHint: string;
+      addTitle: string;
+      addPlaceholder: string;
+      addHint: string;
+      add: string;
+      empty: string;
+      advanced: string;
+      networkName: string;
+      networkId: string;
+      rulesVersion: string;
+      compare: string;
+      compareBtn: string;
+      compareHint: string;
+      comparing: string;
+      compareOk: (n: number) => string;
+      compareNeedMore: string;
+      compareMismatch: string;
+    };
+    identity: {
+      intro: string;
+      name: string;
+      nameHint: string;
+      nameDefault: string;
+      nameSave: string;
+      nameSaving: string;
+      statSegments: string;
+      statViews: string;
+      statSaved: string;
+      userId: string;
+      userIdHint: string;
+      backupTitle: string;
+      backupHint: string;
+      exportKey: string;
+      exportKeyHint: string;
+      exportBtn: string;
+      secret: string;
+      secretHint: string;
+      importFile: string;
+      importFileBtn: string;
+      importPastePlaceholder: string;
+      importApply: string;
+      importDone: string;
+      /** The list of identities this browser holds. */
+      list: {
+        title: string;
+        hint: string;
+        count: (count: number, max: number) => string;
+        current: string;
+        retired: string;
+        switchTo: string;
+        switched: string;
+        downloadKey: string;
+        remove: string;
+        removed: string;
+        newBtn: string;
+        newDone: string;
+        full: string;
+        importRetired: string;
+      };
+      /** The question before an identity is taken out of the list (its key goes with it). */
+      remove: {
+        title: string;
+        lose: string;
+        stays: string;
+        backupAndRemove: string;
+        withoutBackup: string;
+      };
+      /** Switching the key off for the whole network. */
+      off: {
+        row: string;
+        rowHint: string;
+        button: string;
+        title: string;
+        what: string;
+        effects: string[];
+        noWayBack: string;
+        keeps: string;
+        then: string;
+        thenNew: string;
+        agree: string;
+        go: string;
+        going: string;
+        done: string;
+        /** Shown when the key in use (an imported one) is switched off. */
+        isOff: string;
+      };
+      algorithm: string;
+      algorithmValue: string;
+      avatar: string;
+      avatarHint: string;
+      avatarDraw: string;
+      avatarChange: string;
+      avatarRemove: string;
+      avatarRemoveConfirm: string;
+      bio: string;
+      bioHint: string;
+      bioPlaceholder: string;
+      bioSave: string;
+      bioLeft: (count: number) => string;
+      hiddenByAnchors: string;
+      /** The drawing board for the picture. */
+      editor: {
+        title: string;
+        pen: string;
+        fill: string;
+        pick: string;
+        undo: string;
+        clear: string;
+        grid: string;
+        colours: string;
+        changeColour: string;
+        fromPicture: string;
+        zoom: string;
+        moveAcross: string;
+        moveDown: string;
+        badFile: string;
+        preview: string;
+        roundHint: string;
+        qrHint: string;
+        code: string;
+        codeHint: string;
+        codeApply: string;
+        codeBad: string;
+        save: string;
+        saving: string;
+      };
+    };
+    privacy: {
+      facts: string[];
+      reportSkips: string;
+      reportSkipsHint: string;
+      technical: string;
+      technicalHint: string;
+      markNote: string;
+      policy: string;
+    };
+    backup: {
+      exportSettings: string;
+      exportSettingsHint: string;
+      exportBtn: string;
+      importSettings: string;
+      importSettingsHint: string;
+      importBtn: string;
+      reset: string;
+      resetHint: string;
+      resetBtn: string;
+      resetConfirm: string;
+      invalidFile: string;
+    };
+    about: {
+      version: string;
+      network: string;
+      homepage: string;
+      source: string;
+      server: string;
+      license: string;
+    };
+  };
+  /** What the background worker answers when something cannot be done. */
+  errors: {
+    noNode: string;
+    invalidNodeUrl: string;
+    invalidSeed: string;
+    batchSize: string;
+    voteLimit: string;
+    newerName: (name: string) => string;
+    bioTooLong: string;
+    bioBadCharacters: string;
+    badAvatar: string;
+    notTaken: string;
+    identityOff: string;
+    notSwitchedOff: string;
+    listFull: string;
+    identityRetired: string;
+    cannotRemoveActive: string;
+  };
+
+  // ---- Inside the player ----
+  /** Everything shown inside the video player. */
+  player: {
+    skipped: (category: string) => string;
+    unskipped: (category: string) => string;
+    offerSkip: (category: string) => string;
+    muted: (category: string) => string;
+    undo: string;
+    skipAgain: string;
+    skip: string;
+    unmute: string;
+    close: string;
+    seconds: (count: string) => string;
+    voteUp: string;
+    voteDown: string;
+    votedUp: string;
+    votedDown: string;
+    changeCategory: string;
+    applyCategory: string;
+    voteSent: string;
+    voteUndone: string;
+    voteFailed: string;
+    wholeVideo: (category: string) => string;
+    hideLabel: string;
+    jumpToHighlight: string;
+    marking: string;
+    finishMark: string;
+    cancel: string;
+    tipMarkStart: string;
+    tipMarkEnd: string;
+    tipPanel: string;
+    tipHighlight: string;
+    /** Appended to a tooltip when the action has a shortcut. */
+    shortcut: (key: string) => string;
+    netDurationTip: (saved: string) => string;
+    fromNode: (name: string) => string;
+    netSummary: (net: string, saved: string) => string;
+    creatorKept: string;
+    tabSegments: string;
+    tabSubmit: string;
+    noSegments: string;
+    noSegmentsHint: string;
+    seekTo: string;
+    votes: (count: number) => string;
+    locked: string;
+    previewSkip: string;
+    previewMute: string;
+    hiddenCount: (count: number) => string;
+    restore: string;
+    quickHighlight: string;
+    quickWholeSponsor: string;
+    quickWholeAi: string;
+    kind: string;
+    category: string;
+    lockedCategory: string;
+    lockedCategoryBecause: (reason: string) => string;
+    position: string;
+    fpsAuto: (fps: number, detected: boolean) => string;
+    fps: (fps: number) => string;
+    oneFrame: (length: string) => string;
+    start: string;
+    end: string;
+    setToNow: string;
+    frameBack: string;
+    frameForward: string;
+    frameTip: string;
+    goThere: string;
+    note: string;
+    notePlaceholder: string;
+    chapterTitle: string;
+    chapterTitlePlaceholder: string;
+    overlap: string;
+    overlapCommunity: string;
+    overlapDraft: string;
+    gateNeedRange: string;
+    gatePending: string;
+    gateRunning: string;
+    gateDone: string;
+    previewFirst: string;
+    previewing: string;
+    previewingMute: string;
+    previewDone: string;
+    addToList: string;
+    edit: string;
+    remove: string;
+    listTitle: (count: number) => string;
+    submit: (count: number) => string;
+    submitting: string;
+    submitted: (count: number) => string;
+    submitFailed: string;
+    nothingToSubmit: string;
+  };
+  categories: Record<string, { name: string; desc: string }>;
+  behaviors: Record<CategoryBehavior, string>;
+  actions: Record<ActionType, string>;
+  validationErrors: Record<string, string>;
+}

@@ -1,25 +1,65 @@
 import { useEffect, useState } from 'preact/hooks';
-import { formatTime } from '../../core/categories';
-import type { ConsensusCheckResult } from '../../core/types';
-import { getMessages } from '../../i18n';
-import type { MeshStatusResponse, TabVideoStateResponse } from '../../messaging/protocol';
-import { createDefaultSettings, type ExtensionSettings, type LocaleCode } from '../../storage/schema';
+import { formatTime, getCategoryColor } from '../../core/categories';
+import type { SegmentCategory } from '../../core/types';
+import { formatDuration, getMessages, resolveLocale } from '../../i18n';
+import type {
+  MeshStatusResponse,
+  TabSegmentSummary,
+  TabVideoStateResponse,
+} from '../../messaging/protocol';
+import { ask, askTab } from '../../messaging/channel';
+import { Announcements } from '../../ui/Announcements';
+import { AvatarImage } from '../../ui/AvatarImage';
+import { createDefaultSettings, type ExtensionSettings } from '../../storage/schema';
+import { Icon, Mark, Switch } from '../../ui/kit';
+import { summarizeNetwork } from '../../ui/node-state';
 
-function formatSavedDuration(seconds: number, locale: LocaleCode): string {
-  if (!Number.isFinite(seconds) || seconds < 1) {
-    return locale === 'zh-CN' ? '0 秒' : '0s';
-  }
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.round(seconds % 60);
-  if (mins >= 60) {
-    const hrs = Math.floor(mins / 60);
-    const remMins = mins % 60;
-    return locale === 'zh-CN' ? `${hrs} 小时 ${remMins} 分` : `${hrs}h ${remMins}m`;
-  }
-  if (mins > 0) {
-    return locale === 'zh-CN' ? `${mins} 分 ${secs} 秒` : `${mins}m ${secs}s`;
-  }
-  return locale === 'zh-CN' ? `${secs} 秒` : `${secs}s`;
+type TabAction = 'open_panel' | 'toggle_mark' | 'refresh_segments' | 'toggle_whitelist';
+
+/** Opens the settings page at one of its sections and closes the popup. */
+function openSettings(section?: string): void {
+  const url = browser.runtime.getURL(`/options.html${section ? `#${section}` : ''}`);
+  void browser.tabs.create({ url });
+  window.close();
+}
+
+/**
+ * The video as one bar: every segment where it sits, in the colour of its category. Whole-video
+ * labels have no place on a bar and are named below it; a highlight is a point, drawn as a dot.
+ */
+function Timeline(props: {
+  segments: TabSegmentSummary[];
+  duration: number;
+  colors: ExtensionSettings['categoryColors'];
+}) {
+  const { duration } = props;
+  if (!(duration > 0)) return null;
+  const spans = props.segments.filter((s) => s.actionType !== 'full' && s.actionType !== 'chapter');
+  if (spans.length === 0) return null;
+  const pct = (seconds: number) => `${Math.max(0, Math.min(100, (seconds / duration) * 100))}%`;
+  return (
+    <div class="timeline" aria-hidden="true">
+      {spans.map((seg, i) =>
+        seg.actionType === 'poi' ? (
+          <i
+            key={i}
+            class="tl-point"
+            style={{ left: pct(seg.start), background: getCategoryColor(seg.category, props.colors) }}
+          />
+        ) : (
+          <i
+            key={i}
+            class="tl-span"
+            style={{
+              left: pct(seg.start),
+              width: `max(3px, ${((seg.end - seg.start) / duration) * 100}%)`,
+              background: getCategoryColor(seg.category, props.colors),
+            }}
+          />
+        ),
+      )}
+    </div>
+  );
 }
 
 export function App() {
@@ -27,10 +67,8 @@ export function App() {
   const [status, setStatus] = useState<MeshStatusResponse | null>(null);
   const [tabState, setTabState] = useState<TabVideoStateResponse | null>(null);
   const [activeTabId, setActiveTabId] = useState<number | null>(null);
-  const [consensus, setConsensus] = useState<ConsensusCheckResult | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [verifying, setVerifying] = useState(false);
-
+  const [ready, setReady] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const t = getMessages(settings.locale);
 
   const loadActiveTabState = async () => {
@@ -43,278 +81,269 @@ export function App() {
         return;
       }
       setActiveTabId(tabId);
-      const resp = (await browser.tabs.sendMessage(tabId, {
+      const resp = (await askTab(tabId, {
         type: 'GET_TAB_STATE',
       })) as TabVideoStateResponse | undefined;
       setTabState(resp?.active ? resp : null);
     } catch {
+      // No content script in this tab: not a video page.
       setTabState(null);
-    }
-  };
-
-  const sendTabAction = async (
-    action: 'open_panel' | 'toggle_mark' | 'refresh_segments' | 'toggle_whitelist',
-  ) => {
-    if (activeTabId === null) return;
-    try {
-      await browser.tabs.sendMessage(activeTabId, { type: 'TAB_ACTION', action });
-      if (action === 'open_panel') {
-        window.close();
-        return;
-      }
-      await loadActiveTabState();
-    } catch {
-      // Ignore if tab navigated away.
     }
   };
 
   const loadAll = async () => {
     try {
       const [s, st] = await Promise.all([
-        browser.runtime.sendMessage({ type: 'GET_SETTINGS' }) as Promise<ExtensionSettings>,
-        browser.runtime.sendMessage({ type: 'GET_MESH_STATUS' }) as Promise<MeshStatusResponse>,
+        ask({ type: 'GET_SETTINGS' }) as Promise<ExtensionSettings>,
+        ask({ type: 'GET_MESH_STATUS' }) as Promise<MeshStatusResponse>,
       ]);
       if (s) setSettings(s);
       if (st) setStatus(st);
     } catch {
-      // Ignore transient startup race
+      // The worker is still starting; the popup shows what it has.
     }
   };
 
   useEffect(() => {
-    void loadAll();
-    void loadActiveTabState();
+    void Promise.all([loadAll(), loadActiveTabState()]).finally(() => setReady(true));
   }, []);
 
+  useEffect(() => {
+    document.documentElement.lang = resolveLocale(settings.locale);
+  }, [settings.locale]);
+
   const updateSettings = async (patch: Partial<ExtensionSettings>) => {
-    const next = (await browser.runtime.sendMessage({
+    const next = (await ask({
       type: 'SAVE_SETTINGS',
       patch,
     })) as ExtensionSettings;
     setSettings(next);
-    const st = (await browser.runtime.sendMessage({
-      type: 'GET_MESH_STATUS',
-    })) as MeshStatusResponse;
-    setStatus(st);
   };
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
+  const sendTabAction = async (action: TabAction) => {
+    if (activeTabId === null) return;
     try {
-      const res = (await browser.runtime.sendMessage({
-        type: 'REFRESH_MESH_POOL',
-      })) as MeshStatusResponse;
-      setStatus(res);
-    } finally {
-      setRefreshing(false);
+      await askTab(activeTabId, { type: 'TAB_ACTION', action });
+      if (action === 'open_panel' || action === 'toggle_mark') {
+        // Both happen in the player: get out of its way.
+        window.close();
+        return;
+      }
+      if (action === 'refresh_segments') {
+        setReloading(true);
+        // The page answers at once and loads in the background; look again when it has.
+        await new Promise((resolve) => window.setTimeout(resolve, 900));
+        setReloading(false);
+      }
+      await loadActiveTabState();
+      if (action === 'toggle_whitelist') await loadAll();
+    } catch {
+      // The tab went elsewhere meanwhile.
+      setReloading(false);
     }
   };
 
-  const handleVerifyConsensus = async () => {
-    setVerifying(true);
-    try {
-      const res = (await browser.runtime.sendMessage({
-        type: 'VERIFY_CONSENSUS',
-      })) as ConsensusCheckResult;
-      setConsensus(res);
-      await loadAll();
-    } finally {
-      setVerifying(false);
-    }
-  };
+  if (!ready) {
+    return <main class="popup loading" />;
+  }
 
-  const healthyCount = status?.nodes.filter((n) => n.consecutiveFailures === 0).length ?? 0;
+  const siteName = (service: string | undefined) =>
+    service ? (t.common.siteNames[service] ?? service) : '';
+  const siteOff = tabState?.service ? settings.enabledSites[tabState.service] === false : false;
+  const segments = tabState?.segments ?? [];
+  const wholeVideo = segments.filter((s) => s.actionType === 'full');
+  const count = tabState?.segmentCount ?? 0;
+  const skipped = tabState?.autoSkippedSeconds ?? 0;
+  // The categories on the bar, each once, in the order they first appear.
+  const legend = [
+    ...new Set(
+      segments
+        .filter((s) => s.actionType !== 'full' && s.actionType !== 'chapter')
+        .map((s) => s.category),
+    ),
+  ].slice(0, 6) as SegmentCategory[];
+  const net = summarizeNetwork(status?.nodes ?? [], settings);
+  const netText =
+    net.kind === 'ready'
+      ? t.popup.netReady(net.ready)
+      : net.kind === 'down'
+        ? t.popup.netDown
+        : net.kind === 'needsAccess'
+          ? t.popup.netNeedsAccess
+          : t.popup.netNone;
+  const netTone = net.kind === 'ready' ? 'good' : net.kind === 'down' ? 'bad' : 'warn';
+  const swatch = (category: SegmentCategory) => ({
+    background: getCategoryColor(category, settings.categoryColors),
+  });
 
   return (
-    <main class="popup">
-      <header class="header">
-        <div>
-          <div class="title-row">
-            <h1>{t.appName}</h1>
-            <button
-              type="button"
-              class="lang-pill"
-              onClick={() =>
-                void updateSettings({ locale: settings.locale === 'zh-CN' ? 'en' : 'zh-CN' })
-              }
-            >
-              {settings.locale === 'zh-CN' ? 'EN' : '中文'}
-            </button>
-          </div>
-          <p class="subtitle">{t.tagline}</p>
+    <main class={`popup${settings.enabled ? '' : ' is-paused'}`}>
+      <header class="head">
+        <Mark size={28} />
+        <div class="head-text">
+          <h1>{t.common.appName}</h1>
+          <p>{settings.enabled ? t.common.tagline : t.popup.paused}</p>
         </div>
-
-        <label class="switch" title={t.enabledLabel}>
-          <input
-            type="checkbox"
-            checked={settings.enabled}
-            onChange={(e) =>
-              void updateSettings({ enabled: (e.target as HTMLInputElement).checked })
-            }
-          />
-          <span class="slider" />
-        </label>
+        <Switch
+          checked={settings.enabled}
+          label={t.popup.masterSwitch}
+          onChange={(enabled) => void updateSettings({ enabled })}
+        />
       </header>
 
-      {tabState?.active && (
-        <section class="card video-card">
-          <div class="row">
-            <span class="label">
-              <strong>
-                {t.currentVideoTitle} · {tabState.service}
-              </strong>
-            </span>
-            <span class="badge-ok">{t.currentVideoSegments(tabState.segmentCount ?? 0)}</span>
+      <Announcements t={t} compact />
+
+      {!settings.enabled ? (
+        <section class="card empty">
+          <span class="empty-ico">
+            <Icon name="pause" size={20} />
+          </span>
+          <h2>{t.popup.paused}</h2>
+          <p>{t.popup.pausedHint}</p>
+        </section>
+      ) : !tabState ? (
+        <section class="card empty">
+          <span class="empty-ico">
+            <Icon name="video" size={20} />
+          </span>
+          <h2>{t.popup.noVideoTitle}</h2>
+          <p>{t.popup.noVideoHint}</p>
+        </section>
+      ) : siteOff ? (
+        <section class="card empty">
+          <span class="empty-ico">
+            <Icon name="pause" size={20} />
+          </span>
+          <h2>{t.popup.siteOff(siteName(tabState.service))}</h2>
+          <p>
+            <button type="button" class="btn small" onClick={() => openSettings('general')}>
+              {t.popup.settings}
+            </button>
+          </p>
+        </section>
+      ) : (
+        <section class="card video">
+          <div class="card-label">
+            <span>{t.popup.thisVideo}</span>
+            <span class="tag">{siteName(tabState.service)}</span>
           </div>
-          <div class="row">
-            <code class="value">{tabState.videoId}</code>
-            {tabState.channelWhitelisted ? (
-              <span class="tag ro">{t.whitelistedBadge}</span>
-            ) : (
-              (tabState.autoSkippedSeconds ?? 0) >= 1 && (
-                <span class="label">
-                  {t.netDurationSummary(
-                    formatTime(tabState.netDurationSeconds ?? 0),
-                    formatTime(tabState.autoSkippedSeconds ?? 0),
-                  )}
-                </span>
-              )
-            )}
-          </div>
-          {tabState.channelId && tabState.channelName && (
-            <div class="row">
-              <span class="channel-ellipsis" title={tabState.channelName}>
-                👤 {tabState.channelName}
-              </span>
-              <button
-                type="button"
-                class={`pin-btn ${tabState.channelWhitelisted ? 'active' : ''}`}
-                onClick={() => void sendTabAction('toggle_whitelist')}
-              >
-                {tabState.channelWhitelisted
-                  ? `★ ${t.whitelistedChannelBtn}`
-                  : `☆ ${t.whitelistChannelBtn}`}
-              </button>
+
+          {count > 0 ? (
+            <>
+              <div class="video-sum">
+                <strong>{t.popup.segmentCount(count)}</strong>
+                {skipped >= 1 && <span>{t.popup.autoSkips(formatTime(skipped))}</span>}
+              </div>
+              <Timeline
+                segments={segments}
+                duration={tabState.durationSeconds ?? 0}
+                colors={settings.categoryColors}
+              />
+              {(legend.length > 0 || wholeVideo.length > 0) && (
+                <ul class="legend">
+                  {wholeVideo.map((seg) => (
+                    <li key={`full-${seg.category}`}>
+                      <i style={swatch(seg.category)} />
+                      {t.popup.wholeVideo(t.categories[seg.category]?.name ?? seg.category)}
+                    </li>
+                  ))}
+                  {legend.map((category) => (
+                    <li key={category}>
+                      <i style={swatch(category)} />
+                      {t.categories[category]?.name ?? category}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : (
+            <div class="video-none">
+              <strong>{t.popup.noSegments}</strong>
+              <span>{t.popup.noSegmentsHint}</span>
             </div>
           )}
-          <div class="video-actions">
-            <button type="button" onClick={() => void sendTabAction('open_panel')}>
-              {t.openPlayerPanelBtn}
+
+          {tabState.channelId && (
+            <div class="creator">
+              <span class="creator-name" title={tabState.channelName || tabState.channelId}>
+                <Icon name="user" />
+                <span>{tabState.channelName || tabState.channelId}</span>
+              </span>
+              <label class="creator-keep" title={t.popup.keepCreatorLong}>
+                {t.popup.keepCreator}
+                <Switch
+                  small
+                  checked={Boolean(tabState.channelWhitelisted)}
+                  label={t.popup.keepCreatorLong}
+                  onChange={() => void sendTabAction('toggle_whitelist')}
+                />
+              </label>
+            </div>
+          )}
+
+          <div class="actions">
+            <button type="button" class="btn" onClick={() => void sendTabAction('open_panel')}>
+              <Icon name="list" />
+              {t.popup.openPanel}
             </button>
             <button
               type="button"
-              class="secondary"
+              class={`btn${tabState.isMarking ? ' primary' : ''}`}
               onClick={() => void sendTabAction('toggle_mark')}
             >
-              {tabState.isMarking ? t.finishMarkBtn : t.quickMarkBtn}
+              <Icon name="bracket" />
+              {tabState.isMarking ? t.popup.markFinish : t.popup.mark}
             </button>
             <button
               type="button"
-              class="secondary"
+              class={`btn icon-only${reloading ? ' spinning' : ''}`}
+              title={t.popup.reload}
+              aria-label={t.popup.reload}
+              disabled={reloading}
               onClick={() => void sendTabAction('refresh_segments')}
             >
-              {t.quickRefreshBtn}
+              <Icon name="refresh" />
             </button>
           </div>
         </section>
       )}
 
-      <section class="stats-grid">
-        <div class="stat-box">
-          <span class="stat-label">{t.skipsCountLabel}</span>
-          <strong class="stat-val">{status?.localStats.totalSkips ?? 0}</strong>
+      <section class="stats">
+        <div class="stat">
+          <strong>{(status?.localStats.totalSkips ?? 0).toLocaleString()}</strong>
+          <span>{t.popup.statSkips}</span>
         </div>
-        <div class="stat-box">
-          <span class="stat-label">{t.savedTimeLabel}</span>
-          <strong class="stat-val">
-            {formatSavedDuration(status?.localStats.totalSavedSeconds ?? 0, settings.locale)}
-          </strong>
+        <div class="stat">
+          <strong>{formatDuration(t, status?.localStats.totalSavedSeconds ?? 0)}</strong>
+          <span>{t.popup.statSaved}</span>
         </div>
       </section>
 
-      <section class="card">
-        <div class="row">
-          <span class="label">{t.networkLabel}</span>
-          <code class="value">{status?.networkName ?? settings.activeNetwork.name}</code>
-        </div>
-        {status?.keyId && (
-          <div class="row">
-            <span class="label">PQ Identity</span>
-            <code class="value" title={`key_id: ${status.keyId}`}>
-              {status.displayName}
-            </code>
-          </div>
-        )}
-        <div class="row">
-          <span class="label">{t.nodesLabel}</span>
-          <span class="badge-ok">
-            {healthyCount}/{status?.nodes.length ?? 0} ·{' '}
-            {healthyCount > 0 ? t.statusHealthy : t.statusNoNodes}
-          </span>
-        </div>
-        {consensus && (
-          <div
-            class={`consensus-bar ${
-              consensus.comparedNodes < 2
-                ? 'warn'
-                : consensus.consistent
-                  ? 'ok'
-                  : 'err'
-            }`}
+      <footer class="foot">
+        <button type="button" class="foot-row" onClick={() => openSettings('network')}>
+          <i class={`dot ${netTone}`} />
+          <span>{netText}</span>
+          <Icon name="chevron" />
+        </button>
+        <div class="foot-bar">
+          <button
+            type="button"
+            class="who"
+            title={status?.keyId}
+            onClick={() => openSettings('identity')}
           >
-            {consensus.comparedNodes < 2
-              ? t.consensusNeedMore
-              : consensus.consistent
-                ? `✓ ${t.consensusOk} (${consensus.comparedNodes})`
-                : `✕ ${t.consensusMismatch}`}
-          </div>
-        )}
-      </section>
-
-      {status && status.nodes.length > 0 && (
-        <ul class="node-list">
-          {status.nodes.map((node) => {
-            const isPinned = status.pinnedNodeUrl === node.url;
-            const online = node.consecutiveFailures === 0;
-            return (
-              <li key={node.url} class={`node-item ${online ? '' : 'offline'}`}>
-                <div class="node-top">
-                  <div class="node-title">
-                    <span class={`status-dot ${online ? 'on' : 'off'}`} />
-                    <strong>{node.nodeName || new URL(node.url).hostname}</strong>
-                    <span class="tag">{node.isAnchor ? t.anchorRole : t.communityRole}</span>
-                    <span class="tag rw">PoW {node.submitPowBits}</span>
-                  </div>
-                  <button
-                    type="button"
-                    class={`pin-btn ${isPinned ? 'active' : ''}`}
-                    onClick={() =>
-                      void updateSettings({ pinnedNodeUrl: isPinned ? null : node.url })
-                    }
-                  >
-                    {isPinned ? t.unpinNode : t.pinNode}
-                  </button>
-                </div>
-                <div class="node-meta">
-                  <span>{node.enabledServices.join(' · ') || 'Bilibili · YouTube'}</span>
-                  <span>{node.rttMs !== null ? `${node.rttMs} ms` : '—'}</span>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <footer class="actions">
-        <button type="button" onClick={handleRefresh} disabled={refreshing}>
-          {refreshing ? '...' : t.refreshNodes}
-        </button>
-        <button type="button" class="secondary" onClick={handleVerifyConsensus} disabled={verifying}>
-          {verifying ? '...' : t.verifyConsensus}
-        </button>
-        <button type="button" class="secondary" onClick={() => void browser.runtime.openOptionsPage()}>
-          {t.openOptions}
-        </button>
+            {status?.avatar ? (
+              <AvatarImage avatar={status.avatar} size={20} round />
+            ) : (
+              <Icon name="user" />
+            )}
+            <span>{status?.displayName ?? ''}</span>
+          </button>
+          <button type="button" class="btn quiet small" onClick={() => openSettings()}>
+            <Icon name="sliders" />
+            {t.popup.settings}
+          </button>
+        </div>
       </footer>
     </main>
   );

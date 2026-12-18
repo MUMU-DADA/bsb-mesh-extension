@@ -90,65 +90,119 @@
     </header>
 
     <section id="en">
-      <div class="callout">
-        <strong>Summary:</strong> BSB-Mesh is a free, open-source, decentralized video segment skipper. We do not collect personal information, run analytics or ads, track your browsing history, or sell user data. Your cryptographic signing key stays strictly on your device.
-      </div>
-
-      <h2>1. Data Handled by the Extension</h2>
-      <p>To fulfill its single purpose of skipping and crowd-sourcing video segments on supported video sites, BSB-Mesh handles only minimal technical data:</p>
-      <ul>
-        <li><strong>Privacy-Preserving Video Prefix Lookups:</strong> On supported video pages (<code>bilibili.com</code>, <code>youtube.com</code>, <code>youtube-nocookie.com</code>), the extension reads the video ID locally, computes its SHA-256 hash in your browser, and sends only a short hash prefix (4–5 hex characters) over HTTPS to your selected <code>bsb-mesh</code> node(s) to retrieve public segment lists. Exact video ID matching happens locally on your device. For multi-part Bilibili videos, the extension may query Bilibili's public <code>api.bilibili.com/x/player/pagelist</code> endpoint solely to resolve the local part <code>cid</code>.</li>
-        <li><strong>Optional Anonymous Skip Pings:</strong> When a segment is skipped, the extension may transmit only the segment UUID to increment public community time-saved counters. No user identity, cookies, or browsing history are sent.</li>
-        <li><strong>Voluntary Public Contributions:</strong> Only when you actively submit a segment, vote on a segment, or publish a display name/profile statement, the extension signs that public record locally with your Suite-1 (<code>Ed25519 + ML-DSA-44</code>) keypair and sends the signed record (public key ID, video ID, segment timestamps/category, proof-of-work nonce, and signature) over HTTPS to the decentralized <code>bsb-mesh</code> network.</li>
-        <li><strong>Local Storage (<code>chrome.storage</code>):</strong> Preferences, channel whitelist, unsent drafts, node discovery cache, and your locally generated 32-byte private signing seed are stored strictly locally in your browser. <strong>Your private key never leaves your device</strong> unless you explicitly export it.</li>
-      </ul>
-
-      <h2>2. Permissions Justification</h2>
-      <ul>
-        <li><code>storage</code>: Store extension settings, whitelist, drafts, node cache, and local signing keys on your device.</li>
-        <li><code>alarms</code>: Periodically refresh decentralized node health and discovery status in the background.</li>
-        <li><strong>Video Site Content Scripts</strong> (<code>*://*.bilibili.com/*</code>, <code>*://*.youtube.com/*</code>, <code>*://*.youtube-nocookie.com/*</code>): Overlay segment markers on the video progress bar, perform accurate skipping/muting, and render optional submission/voting controls.</li>
-      </ul>
-
-      <h2>3. Data Sharing, Sale &amp; Chrome Web Store Limited Use</h2>
-      <ul>
-        <li>We <strong>never</strong> sell, rent, or transfer user data to third parties or data brokers.</li>
-        <li>We <strong>never</strong> use user data for targeted advertising, cross-site tracking, profiling, creditworthiness, or lending.</li>
-        <li>Network traffic goes solely to your chosen decentralized <code>bsb-mesh</code> node(s) and the supported video site itself.</li>
-        <li>The use of information received from browser APIs strictly adheres to the <strong>Chrome Web Store User Data Policy</strong>, including the <strong>Limited Use</strong> requirements.</li>
-      </ul>
-
-      <h2>4. Your Control &amp; Contact</h2>
-      <p>You may inspect, export, reset, or delete all local data at any time in the extension Options page, switch to a self-hosted <code>bsb-mesh</code> node, or uninstall the extension to remove local storage immediately. For privacy inquiries, email <a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a> or open an issue on <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/issues">GitHub</a>.</p>
-    </section>
-
-    <hr>
-
-    <section id="zh" lang="zh-CN">
-      <h2>中文隐私政策</h2>
-      <div class="callout">
-        <strong>摘要：</strong>BSB-Mesh 是一款免费、开源的去中心化视频片段空降助手。我们不收集个人身份信息，不接入广告或第三方埋点统计，不追踪浏览历史，也绝不出售用户数据；您的本地抗量子签名私钥始终仅保存在本机浏览器内。
-      </div>
-
-      <h3>1. 扩展处理的数据</h3>
-      <ul>
-        <li><strong>隐私保护的视频前缀查询：</strong>仅在支持的视频网站（<code>bilibili.com</code>、<code>youtube.com</code>、<code>youtube-nocookie.com</code>）本地读取视频 ID 并计算 SHA-256 哈希，仅通过 HTTPS 向所选 <code>bsb-mesh</code> 节点发送短哈希前缀（4–5 位十六进制）获取公开片段列表，完整视频 ID 在浏览器本地比对；B 站多 P 视频可能查询公开接口 <code>api.bilibili.com/x/player/pagelist</code> 以解析分 P <code>cid</code>。</li>
-        <li><strong>可选匿名跳过上报：</strong>触发空降跳过时仅上报片段 UUID 用于社区省时统计，不附带个人账号、Cookie 或浏览记录。</li>
-        <li><strong>用户主动发布的公开贡献：</strong>仅当您主动投稿片段、投票或设置公开昵称/简介/头像时，扩展在本地使用 Suite-1（<code>Ed25519 + ML-DSA-44</code>）私钥签名，并通过 HTTPS 向去中心化网络提交该公开签名记录。</li>
-        <li><strong>本地浏览器存储（<code>chrome.storage</code>）：</strong>偏好设置、白名单、未提交草稿、节点缓存及 32 字节本地私钥种子均仅保存在本机，除非您自行导出，私钥绝不会离开您的设备。</li>
-      </ul>
-
-      <h3>2. 权限说明</h3>
-      <ul>
-        <li><code>storage</code>：在本地保存扩展配置、白名单、草稿、节点列表与本地签名密钥。</li>
-        <li><code>alarms</code>：定时在后台刷新去中心化节点健康状态与可用地址列表。</li>
-        <li><strong>视频站点脚本权限</strong>（<code>bilibili.com</code>、<code>youtube.com</code>、<code>youtube-nocookie.com</code>）：在播放器进度条上叠加片段标识、执行精准跳过/静音并提供标注和投票控件。</li>
-      </ul>
-
-      <h3>3. 数据共享与合规承诺</h3>
-      <p>本扩展绝不出售、出租用户数据，绝不用于广告投放、用户画像或信用评估，严格遵守 <strong>Chrome Web Store 用户数据政策（含 Limited Use 条款）</strong>。您可随时在扩展设置页导出、重置或清空本地数据，或切换至自建节点。</p>
-      <p>隐私相关联系：<a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a> · 开源仓库：<a href="https://github.com/MUMU-DADA/bsb-mesh-extension">GitHub</a></p>
-    </section>
-  </main>
+<div class="callout">
+<strong>Summary:</strong> BSB-Mesh is a free, open-source browser extension that skips and crowd-sources video segments. It has no accounts, no ads and no analytics. Your signing key is created in your browser and stays there. This page lists every request the extension makes, what is in it, and who receives it.
+</div>
+<h2>1. What the extension sends, and when</h2>
+<ul>
+<li><strong>Looking up a video (automatic).</strong> On a video page of a supported site (<code>bilibili.com</code>, <code>youtube.com</code>, <code>youtube-nocookie.com</code>) the extension computes the SHA-256 hash of the video ID in your browser and sends only its first characters (4 on Bilibili, 5 on YouTube) and the name of the site to a node. The node answers with all videos that share these characters; the extension picks yours locally. This is done twice per video: for segments and for locked categories. The node does not learn which video you watch.</li>
+<li><strong>Reasons for locked categories (only when you open the panel).</strong> If a video has categories that moderators locked and you open the extension's panel on it, the extension asks a node for the reasons. This one request contains the video ID itself.</li>
+<li><strong>Skip counts (can be switched off in Options; in Firefox not sent until you agree).</strong> When a segment is skipped, the extension sends the ID of that segment, so that the network can count the time saved. A segment belongs to one video, so the node receiving it can tell which video it was. Nothing else is attached: no key, no account, no cookie.</li>
+<li><strong>Your contributions (only when you act).</strong> When you submit a segment, vote, or set a display name, an introduction or a picture, the extension signs a record with your key and sends it to a node: your public key ID, the video ID, the times and category, your vote, name, introduction or picture, a signature and a proof of work. These records are public. Every node of the network copies them, and they cannot be erased afterwards; other users can vote a segment down so that it is no longer shown. The picture is a drawing of 32×32 pixels made in the extension; an image you turn into one never leaves your browser, only the finished drawing does. A newer name, introduction or picture replaces what is shown, and each can be emptied. Retiring an identity (Options → Identity) publishes one more record of this kind, saying that the key is no longer in use; it is public like the others.</li>
+<li><strong>Your own statistics.</strong> When you open the identity page in Options, once after your first contribution, when you change your name, and when you import a key, the extension sends your public key ID to a node to read the public numbers, name, introduction and picture the network shows for it, and whether it was retired.</li>
+<li><strong>The list of nodes.</strong> When the extension is installed, and after that at most every six hours while you are watching videos on a supported site, it asks one node for the current list of node addresses. Right before a contribution, and when you check or compare the nodes in Options, it also asks the nodes it uses about themselves. The extension has no timer: when you are neither watching videos nor looking at its own pages, it sends nothing.</li>
+<li><strong>Announcements of the network.</strong> Together with the list of nodes, and when you open the extension's popup or Options while the last answer is older than half an hour, the extension asks one node for the announcements of the network's anchor nodes (maintenance, important notices). The request says nothing about you. Only nodes that the anchor nodes vouch for, or that you added yourself, are asked. Which announcements you closed is remembered on your device only.</li>
+<li><strong>A mark of the extension.</strong> Every request to a node says that it comes from this extension, in which version, in which browser family and on which operating system (for example <code>bsb-mesh-extension 0.7.0, chrome, windows</code>). Everybody on the same version and platform sends the same mark; it does not identify you or your installation. In Firefox it is only added if you agreed to technical data (see “In Firefox”).</li>
+<li><strong>Bilibili's own API.</strong> For Bilibili videos with several parts the extension may ask Bilibili (<code>api.bilibili.com/x/player/pagelist</code>) for the list of parts, from the video page and without cookies. On the pages of series (<code>/bangumi/play/…</code>) it asks Bilibili (<code>api.bilibili.com/pgc/view/web/season</code>) for the list of episodes in the same way, to learn which video an episode is.</li>
+<li>Requests to nodes carry no cookies and no referring page.</li>
+<li><strong>In Firefox.</strong> When you install the add-on, and later in Options → Privacy, Firefox asks whether it may send <em>technical and interaction data</em>. Only with your agreement does the extension add its mark to requests and report skips. Firefox also gives every installation an address of its own (<code>moz-extension://…</code>) and attaches it to requests an add-on sends to sites it holds no permission for; a node could tell your installation apart by it. In Firefox the extension therefore uses a node only when it holds the permission for that node's site: for the project's nodes from the start, for a node you add and for community nodes after Firefox asked you. With the permission, lookups do not carry that address. Contributions you sign (segments, votes, your name, introduction and picture) still do: the node that receives them can see that they came from the same installation, also after you switched to another identity.</li>
+</ul>
+<h2>2. Who receives it</h2>
+<ul>
+<li><strong>Nodes of the bsb-mesh network.</strong> By default the extension only contacts addresses that the network's anchor nodes vouch for; today these are the nodes operated by the project. Community nodes are run by volunteers on their own. The extension lists them but does not contact them unless you switch on <strong>Also use community nodes</strong> in Options, or add or pin a node yourself.</li>
+<li><strong>What a node sees.</strong> Like every web server, a node sees the IP address a request comes from and your browser's <code>User-Agent</code>. The published node software does not write IP addresses, video IDs, hash prefixes or key IDs to its logs or its database. It keeps IP addresses in memory for a short time to limit request rates and to count a skip only once. Its log of unusual events (slow requests, errors, rate limits) holds the kind of request and a shortened <code>User-Agent</code>. We cannot verify what the operator of a community node does with the requests it receives.</li>
+<li><strong>Cloudflare.</strong> The project's own nodes are reached through Cloudflare, which delivers and protects them and processes requests under its own privacy policy.</li>
+<li><strong>The video site.</strong> Bilibili, for the lists of parts and episodes described above.</li>
+</ul>
+<h2>3. What is stored on your device</h2>
+<ul>
+<li>In the browser's extension storage, on this device only and not synchronized: your settings, the channel whitelist, unsent drafts, the votes you cast (to show them to you), your local skip counters, the list of nodes, the announcements last received and which of them you closed, and your identities (up to 12): for each one the name, introduction and picture you published and the 32-byte seed of its signing key (in Firefox, and in Chrome and Edge before version 140, the identities are kept in a database of the extension instead).</li>
+<li>The seeds are kept apart from the settings and are not included when you export them. Scripts the extension runs inside video pages cannot read them. A seed is never sent anywhere; it leaves your browser only if you download or copy it yourself. An identity you retired stays in the list with its seed until you remove it.</li>
+</ul>
+<h2>4. Permissions</h2>
+<ul>
+<li><code>storage</code>: to keep the data listed in section 3 on your device.</li>
+<li>Access to <code>*://*.bilibili.com/*</code>, <code>*://*.youtube.com/*</code>, <code>*://*.youtube-nocookie.com/*</code>: to read the video ID and playback time on the page, draw the segment marks, skip or mute, and show the controls for submitting and voting.</li>
+<li>In Firefox also: access to <code>https://*.mumudada.xyz/*</code>, the project's nodes, for the reason given under “In Firefox”; access to the site of any other node only after Firefox asked you; and the data consents <code>browsingActivity</code> and <code>websiteContent</code> (looking videos up and submitting them), with <code>technicalAndInteraction</code> optional.</li>
+</ul>
+<h2>5. Sharing, sale and Chrome Web Store Limited Use</h2>
+<ul>
+<li>We do not sell, rent or transfer user data to third parties, and we do not use it for advertising, profiling, creditworthiness or lending.</li>
+<li>The use of information received from browser APIs adheres to the <strong>Chrome Web Store User Data Policy</strong>, including the <strong>Limited Use</strong> requirements.</li>
+</ul>
+<h2>6. Your choices</h2>
+<ul>
+<li>Switch off <strong>Report skips</strong> in Options → Privacy. In Firefox, give or take back the consent for technical data there or in the add-on manager.</li>
+<li>Decide which nodes are used in Options → Nodes: use only one node, add your own, or allow community nodes.</li>
+<li>Keep several identities in Options → Identity: make a new one or import a key, switch between them, and download the key of any of them at any time. Removing an identity from the list discards its key from this browser; without a downloaded key it cannot be used again.</li>
+<li>Retire an identity for the whole network there: from then on nodes take no new segments or votes from it and no longer show its name, introduction and picture, while the segments it submitted stay. The extension offers no way to undo this.</li>
+<li>Reset your settings (your identities are kept), or uninstall the extension, which removes everything it stored on your device.</li>
+<li>Contributions you published stay part of the public record of the network.</li>
+</ul>
+<h2>7. Contact</h2>
+<ul>
+<li>Questions about this policy: <a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a>, or an issue at <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/issues">https://github.com/MUMU-DADA/bsb-mesh-extension/issues</a>. Changes to this policy are published on this page.</li>
+</ul>
+</section>
+<hr>
+<section id="zh" lang="zh-CN">
+<h2>中文隐私政策</h2>
+<div class="callout">
+<strong>摘要：</strong> BSB-Mesh 是一款免费、开源的浏览器扩展，用来跳过并共同标注视频片段。它没有账号，没有广告，也没有统计埋点。签名密钥在您的浏览器里生成，并一直留在那里。本页列出扩展发出的每一种请求、里面有什么、谁会收到。
+</div>
+<h3>1. 扩展会发送什么，在什么时候</h3>
+<ul>
+<li><strong>查询视频（自动）。</strong> 在支持的视频网站（<code>bilibili.com</code>、<code>youtube.com</code>、<code>youtube-nocookie.com</code>）的视频页上，扩展在浏览器里计算视频号的 SHA-256 哈希，只把哈希的开头几位（B 站 4 位，YouTube 5 位）和站点名称发给节点。节点返回所有开头相同的视频，扩展在本地挑出您正在看的那一个。每个视频查询两次：片段和被锁定的分类。节点不知道您看的是哪个视频。</li>
+<li><strong>分类被锁定的原因（仅在您打开面板时）。</strong> 如果一个视频有被管理员锁定的分类，而您在它上面打开了扩展的面板，扩展会向节点询问原因。只有这一个请求包含完整的视频号。</li>
+<li><strong>跳过计数（可在设置里关闭；火狐里在您同意之前不发送）。</strong> 跳过一个片段时，扩展会发送这个片段的编号，用于统计全网节省的时间。一个片段只属于一个视频，所以收到它的节点能知道是哪个视频。除此之外不附带任何东西：没有密钥、账号或 Cookie。</li>
+<li><strong>您的贡献（仅在您操作时）。</strong> 投稿片段、投票，或者设置昵称、个性签名、头像时，扩展用您的密钥对一条记录签名并发给节点：您的公钥 ID、视频号、时间和分类、您的投票、昵称、个性签名或头像，以及签名和工作量证明。这些记录是公开的，网络里的每个节点都会保存一份，事后无法删除；其他用户可以把片段踩下去，使它不再显示。头像是在扩展里画的一幅 32×32 像素画；用图片生成头像时，图片本身不会离开您的浏览器，发出去的只有画好的像素画。新的昵称、个性签名或头像会替换原来显示的内容，也都可以清空。注销身份（设置 → 身份）也会发布一条这样的记录，说明这把密钥不再使用；它和其他记录一样是公开的。</li>
+<li><strong>您自己的统计。</strong> 打开设置里的身份页时、第一次贡献之后、修改昵称时，以及导入密钥时，扩展会把您的公钥 ID 发给节点，读取网络上公开显示的数字、昵称、个性签名和头像，以及它是否已经注销。</li>
+<li><strong>节点列表。</strong> 安装时，以及之后在您观看支持的网站的视频时最多每六小时一次，扩展向一个节点询问当前的节点地址列表。在您贡献之前，以及您在设置里重新检查或核对节点时，它还会向所用的节点询问它们自身的状态。扩展没有定时器：您既不看视频、也没有打开扩展自己的页面时，它什么都不发送。</li>
+<li><strong>网络公告。</strong> 询问节点列表时，以及您打开扩展的弹窗或设置页而上一次的结果已经超过半小时时，扩展会向一个节点询问网络锚点节点发布的公告（维护通知、重要通知）。这个请求不包含任何关于您的信息。只会询问锚点节点担保的节点，或者您自己添加的节点。您关掉了哪些公告，只记在您的设备上。</li>
+<li><strong>扩展的标识。</strong> 发给节点的每个请求都会说明它来自本扩展、扩展的版本、浏览器类别和操作系统（例如 <code>bsb-mesh-extension 0.7.0, chrome, windows</code>）。同一版本、同一平台的所有人发送的标识完全相同，它不能用来识别您或您的这次安装。在火狐里，只有您同意发送技术信息后才会带上（见“在火狐里”）。</li>
+<li><strong>B 站自己的接口。</strong> 对于多 P 的 B 站视频，扩展可能在视频页内、不带 Cookie 地向 B 站（<code>api.bilibili.com/x/player/pagelist</code>）查询分 P 列表。在番剧页面（<code>/bangumi/play/…</code>）上，它以同样的方式向 B 站（<code>api.bilibili.com/pgc/view/web/season</code>）查询剧集列表，用来确定这一集是哪个视频。</li>
+<li>发给节点的请求不带 Cookie，也不带来源页面地址。</li>
+<li><strong>在火狐里。</strong> 安装扩展时，以及之后在“设置 → 隐私”里，火狐会问您是否允许发送<em>技术和交互数据</em>。只有您同意，扩展才会在请求里带上自己的标识、才会上报跳过。另外，火狐给每一次安装一个独有的地址（<code>moz-extension://…</code>），并把它附在扩展发往未授权网站的请求上，节点可以靠它认出您的这次安装。所以在火狐里，只有已经拿到某个节点所在网站的访问许可，扩展才使用这个节点：项目自己的节点安装时就有许可；您自己添加的节点和社区节点，火狐会先问您。有了许可，查询请求就不带这个地址。您签名的贡献（片段、投票、昵称、个性签名、头像）仍然会带：收到它们的节点能看出它们来自同一次安装，切换到另一个身份之后也一样。</li>
+</ul>
+<h3>2. 谁会收到</h3>
+<ul>
+<li><strong>bsb-mesh 网络的节点。</strong> 默认情况下，扩展只连接网络的锚点节点担保的地址，目前就是项目自己运行的节点。社区节点由志愿者各自运行。扩展会把它们列出来，但不会连接，除非您在设置里打开<strong>也使用社区节点</strong>，或者自己添加、固定了某个节点。</li>
+<li><strong>节点能看到什么。</strong> 和所有网站服务器一样，节点能看到请求来自哪个 IP 地址，以及浏览器的 <code>User-Agent</code>。公开发布的节点程序不会把 IP 地址、视频号、哈希前缀或密钥 ID 写进日志或数据库；IP 地址只在内存里短时间保留，用于限制请求频率和避免重复计数。它的异常事件日志（慢请求、出错、限流）只记录请求的种类和截短的 <code>User-Agent</code>。社区节点的运营者如何处理收到的请求，我们无法核实。</li>
+<li><strong>Cloudflare。</strong> 项目自己的节点通过 Cloudflare 提供访问和防护，Cloudflare 按它自己的隐私政策处理请求。</li>
+<li><strong>视频网站。</strong> B 站，用于上面说的分 P 列表和剧集列表。</li>
+</ul>
+<h3>3. 保存在您设备上的内容</h3>
+<ul>
+<li>保存在浏览器的扩展存储里，只在这台设备上，不同步：您的设置、UP 主白名单、未提交的草稿、您投过的票（用来显示给您看）、本地的跳过计数、节点列表、最近一次收到的公告和您关掉了哪些公告，以及您的身份（最多 12 个）：每个身份发布的昵称、个性签名和头像，和它的签名密钥的 32 字节种子（在火狐里，以及 140 版之前的 Chrome 和 Edge 里，身份存放在扩展自己的数据库中）。</li>
+<li>种子和设置分开存放，导出设置时不会带上。扩展在视频页里运行的脚本读不到它们。种子不会被发送到任何地方，只有您自己下载或复制时才会离开浏览器。已经注销的身份连同种子仍留在列表里，直到您把它移除。</li>
+</ul>
+<h3>4. 权限</h3>
+<ul>
+<li><code>storage</code>：把第 3 节列出的内容保存在您的设备上。</li>
+<li>访问 <code>*://*.bilibili.com/*</code>、<code>*://*.youtube.com/*</code>、<code>*://*.youtube-nocookie.com/*</code>：读取页面上的视频号和播放时间，绘制片段标记，执行跳过或静音，显示投稿和投票的控件。</li>
+<li>在火狐里还有：访问 <code>https://*.mumudada.xyz/*</code>（项目自己的节点），原因见“在火狐里”；访问其他节点所在的网站要先经您同意；数据许可为 <code>browsingActivity</code> 和 <code>websiteContent</code>（查询和投稿视频），<code>technicalAndInteraction</code> 为可选。</li>
+</ul>
+<h3>5. 共享、出售与 Chrome Web Store 限制使用</h3>
+<ul>
+<li>我们不向第三方出售、出租或转让用户数据，也不把它用于广告、画像、信用评估或放贷。</li>
+<li>对浏览器接口所提供信息的使用遵守 <strong>Chrome Web Store 用户数据政策</strong>，包括其中的<strong>限制使用（Limited Use）</strong>要求。</li>
+</ul>
+<h3>6. 您可以选择</h3>
+<ul>
+<li>在“设置 → 隐私”里关闭<strong>上报跳过次数</strong>。在火狐里，也可以在那里或在附加组件管理器里给出或收回发送技术信息的许可。</li>
+<li>在“设置 → 节点”里决定使用哪些节点：只用一个节点、添加自己的节点，或允许使用社区节点。</li>
+<li>在“设置 → 身份”里保留多个身份：新建或导入，在它们之间切换，随时下载其中任何一个的密钥。把一个身份从列表里移除，它的密钥就从这个浏览器里丢弃，没有下载过密钥就再也用不了。</li>
+<li>也可以在那里把一个身份全网注销：之后节点不再接受它的新投稿和新投票，也不再显示它的昵称、个性签名和头像，它已经提交的片段会保留。扩展里没有撤销的办法。</li>
+<li>重置设置（身份保留），或卸载扩展，卸载会清除它保存在您设备上的全部内容。</li>
+<li>已经发布的贡献会一直留在网络的公开记录里。</li>
+</ul>
+<h3>7. 联系我们</h3>
+<ul>
+<li>关于本政策的问题：<a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a>，或在 <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/issues">https://github.com/MUMU-DADA/bsb-mesh-extension/issues</a> 提交 Issue。本政策的变更会发布在本页。</li>
+</ul>
+</section>
+<hr>
+<p class="meta">Last updated / 最后更新：2026-12-18</p>
+</main>
 </body>
 </html>

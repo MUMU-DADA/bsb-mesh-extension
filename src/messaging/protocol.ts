@@ -8,7 +8,9 @@ import type {
   SkipSegment,
   UserInfoResponse,
 } from '../core/types';
-import type { ExtensionSettings } from '../storage/schema';
+import type { Announcement } from '../core/announcements';
+import type { AvatarBody } from '../core/avatar';
+import type { ExtensionSettings, PersistedVideoDrafts } from '../storage/schema';
 
 export interface SubmitSegmentInput {
   segment: [number, number];
@@ -26,7 +28,10 @@ export type ExtensionRequest =
   | { type: 'SAVE_SETTINGS'; patch: Partial<ExtensionSettings> }
   | { type: 'RESET_SETTINGS' }
   | { type: 'GET_LOCAL_STATS' }
-  | { type: 'RECORD_LOCAL_SKIP'; savedSeconds: number; uuid?: string }
+  | { type: 'RECORD_LOCAL_SKIP'; savedSeconds: number; uuid?: string; service?: ServiceName }
+  /** Unsent segments of one video. Page scripts keep them here: they have no storage of their own. */
+  | { type: 'LOAD_DRAFTS'; key: string }
+  | { type: 'SAVE_DRAFTS'; key: string; value: PersistedVideoDrafts | null }
   | { type: 'ADD_CUSTOM_NODE'; url: string }
   | { type: 'REMOVE_CUSTOM_NODE'; url: string }
   | {
@@ -38,6 +43,13 @@ export type ExtensionRequest =
       categories: SegmentCategory[];
       actionTypes: ActionType[];
       forceRefresh?: boolean;
+    }
+  | {
+      /** Why categories of a video are locked. Sends the full video ID, so only on the user's request. */
+      type: 'FETCH_LOCK_REASONS';
+      service: ServiceName;
+      videoId: string;
+      categories: SegmentCategory[];
     }
   | {
       type: 'SUBMIT_SEGMENTS';
@@ -59,18 +71,40 @@ export type ExtensionRequest =
       type: 'GET_NATIVE_IDENTITY';
       service?: ServiceName;
     }
+  /** The identities this browser holds (never their keys). */
+  | { type: 'LIST_IDENTITIES' }
+  /** Adds the identity of a key to the list and puts it in use (a retired one is only added). */
   | {
       type: 'IMPORT_MASTER_SEED';
       masterSeedHex: string;
     }
-  | {
-      type: 'ROTATE_MASTER_SEED';
-    }
+  /** Makes a brand-new identity, adds it to the list and puts it in use. */
+  | { type: 'NEW_IDENTITY' }
+  /** Puts another identity of the list in use. */
+  | { type: 'SWITCH_IDENTITY'; keyId: string }
+  /** Takes an identity out of the list; its key is gone from this browser then. */
+  | { type: 'REMOVE_IDENTITY'; keyId: string }
+  /** The key of one identity of the list, to save it as a file. */
+  | { type: 'EXPORT_IDENTITY_KEY'; keyId: string }
   | {
       type: 'SET_DISPLAY_NAME';
       displayName: string;
       service?: ServiceName;
-    };
+    }
+  /** The one-line introduction shown next to the name; empty text takes it away. */
+  | { type: 'SET_BIO'; text: string }
+  /** The picture (32 x 32 pixels, 16 colours); `null` takes it away. */
+  | { type: 'SET_AVATAR'; avatar: AvatarBody | null }
+  /**
+   * Retires the identity in use for the whole network. Once a node has taken that, it stays in
+   * the list (retired, key and all) and another one is put in use: `next` names one of the list,
+   * without it a new one is made. There is no way back in the extension.
+   */
+  | { type: 'DEACTIVATE_IDENTITY'; next?: string }
+  /** The announcements the user has not closed; asks a node again if what is kept is old. */
+  | { type: 'GET_ANNOUNCEMENTS' }
+  /** Closes one announcement (`key` = `anchor:updatedAt`). */
+  | { type: 'DISMISS_ANNOUNCEMENT'; key: string };
 
 export interface MeshStatusResponse {
   networkName: string;
@@ -81,6 +115,8 @@ export interface MeshStatusResponse {
   localStats: LocalStats;
   keyId: string;
   displayName: string;
+  /** The user's picture as last sent from this browser, for the popup. */
+  avatar: AvatarBody | null;
 }
 
 export interface FetchSegmentsResponse {
@@ -90,10 +126,14 @@ export interface FetchSegmentsResponse {
   rttMs?: number;
   segments: SkipSegment[];
   lockedCategories: SegmentCategory[];
-  lockReasons?: Partial<Record<SegmentCategory, string>>;
   userVotes?: Record<string, 'up' | 'down'>;
   fromCache?: boolean;
   error?: string;
+}
+
+export interface LockReasonsResponse {
+  ok: boolean;
+  lockReasons: Partial<Record<SegmentCategory, string>>;
 }
 
 export interface SubmitSegmentsResponse {
@@ -115,13 +155,25 @@ export interface VoteSegmentResponse {
   error?: string;
 }
 
-/** Messages sent from Popup directly to the active video tab's content script. */
+/**
+ * Messages to a video tab's content script: from the popup, and from the background worker when
+ * the settings change (a content script cannot watch the extension's storage itself).
+ */
 export type TabContentRequest =
   | { type: 'GET_TAB_STATE' }
+  | { type: 'SETTINGS_CHANGED'; settings: ExtensionSettings }
   | {
       type: 'TAB_ACTION';
       action: 'open_panel' | 'toggle_mark' | 'refresh_segments' | 'toggle_whitelist';
     };
+
+/** One segment as the popup needs it: where it is and what it is. */
+export interface TabSegmentSummary {
+  start: number;
+  end: number;
+  category: SegmentCategory;
+  actionType: ActionType;
+}
 
 export interface TabVideoStateResponse {
   active: boolean;
@@ -131,6 +183,10 @@ export interface TabVideoStateResponse {
   segmentCount?: number;
   autoSkippedSeconds?: number;
   netDurationSeconds?: number;
+  /** Length of the video in seconds; 0 while the player does not know it yet. */
+  durationSeconds?: number;
+  /** The segments the user sees, for the popup's small timeline (at most 200). */
+  segments?: TabSegmentSummary[];
   channelId?: string;
   channelName?: string;
   channelWhitelisted?: boolean;
@@ -145,10 +201,16 @@ export interface NativeIdentityResponse {
   suiteLabel: 'Ed25519 + ML-DSA-44';
   keyId: string;
   pubkeyB64: string;
-  masterSeedHex: string;
   displayName: string;
   isDefaultDisplayName: boolean;
   displayProfileRev: number;
+  /** The introduction and picture of this key: what the network shows, else what was last sent. */
+  bio: string;
+  avatar: AvatarBody | null;
+  /** Anchor nodes that hide them from others, if any. */
+  hiddenBy: string[];
+  /** The key is switched off for the whole network: it can no longer submit or vote. */
+  deactivated: boolean;
   info?: UserInfoResponse;
   error?: string;
 }
@@ -156,6 +218,40 @@ export interface NativeIdentityResponse {
 export interface BasicActionResponse {
   ok: boolean;
   error?: string;
+}
+
+export interface AnnouncementsResponse {
+  announcements: Announcement[];
+}
+
+/** One identity of the list, as the settings page shows it. */
+export interface IdentityEntry {
+  keyId: string;
+  displayName: string;
+  isDefaultDisplayName: boolean;
+  bio: string;
+  avatar: AvatarBody | null;
+  /** Retired for the whole network: kept, but it cannot be put in use. */
+  deactivated: boolean;
+  active: boolean;
+  addedAt: number;
+  lastUsedAt: number;
+}
+
+export interface IdentityListResponse {
+  identities: IdentityEntry[];
+  max: number;
+}
+
+/** The answer to importing a key. */
+export interface ImportIdentityResponse extends BasicActionResponse {
+  /** The identity is in use now. False: it was only added (it is retired). */
+  switched?: boolean;
+}
+
+export interface ExportKeyResponse extends BasicActionResponse {
+  keyId?: string;
+  masterSeedHex?: string;
 }
 
 export type ConsensusResponse = ConsensusCheckResult;

@@ -30,6 +30,38 @@ describe('site adapters & registry', () => {
     expect(embedCtx?.cid).toBe('31869960582');
   });
 
+  it('treats the original Bilibili address and the one with a language prefix as the same video', () => {
+    const adapter = registry.matchUrl(new URL('https://www.bilibili.com/'));
+    const idOf = (href: string) => adapter?.extractMediaContext(new URL(href));
+
+    // What visitors from abroad are sent to, next to the original address.
+    const original = idOf('https://www.bilibili.com/video/BV1xx411c7mD/?p=2');
+    const english = idOf('https://www.bilibili.com/en/video/BV1xx411c7mD/?p=2');
+    expect(english?.videoId).toBe('BV1xx411c7mD');
+    expect(english?.partIndex).toBe(2);
+    expect(english?.videoId).toBe(original?.videoId);
+    expect(english?.service).toBe(original?.service);
+
+    expect(idOf('https://www.bilibili.com/zh-Hant/video/BV1xx411c7mD')?.videoId).toBe(
+      'BV1xx411c7mD',
+    );
+    // (The old av number is turned into the BV number segments are stored under.)
+    expect(idOf('https://www.bilibili.com/en/video/av170001')?.videoId).toBe('BV17x411w7KC');
+    expect(idOf('https://www.bilibili.com/en/bangumi/play/ep123456')?.videoId).toBe('ep123456');
+    expect(idOf('https://www.bilibili.com/en/festival/2026bnj/BV1xx411c7mD')?.videoId).toBe(
+      'BV1xx411c7mD',
+    );
+    expect(
+      idOf('https://www.bilibili.com/en/list/watchlater?bvid=BV16he4z2EP7&oid=12345')?.videoId,
+    ).toBe('BV16he4z2EP7');
+
+    // A prefix only counts as a language in front of a known path.
+    expect(idOf('https://www.bilibili.com/en/')).toBeNull();
+    expect(idOf('https://www.bilibili.com/english/video/BV1xx411c7mD')).toBeNull();
+    expect(idOf('https://www.bilibili.com/en/fr/video/BV1xx411c7mD')).toBeNull();
+    expect(idOf('https://www.bilibili.com/read/cv123456')).toBeNull();
+  });
+
   it('parses Bilibili multi-part cid from SSR __INITIAL_STATE__ text safely', () => {
     const fakeScript =
       'window.__INITIAL_STATE__={"bvid":"BV1xx411c7mD","videoData":{"cid":10001,"pages":[{"cid":10001,"page":1},{"cid":20002,"page":2}]}};';

@@ -2,21 +2,36 @@ import { DEFAULT_SUBMIT_POW_BITS, DEFAULT_VOTE_POW_BITS } from '../core/crypto';
 import type {
   ConsensusCheckResult,
   ConsensusNodeSample,
-  FedNetworkSnapshot,
+  MeshNetworkSnapshot,
+  MeshNodeListing,
   MeshNodeRecord,
-  NodeCapabilities,
   ServiceName,
 } from '../core/types';
 
 export type RouteIntent = 'read' | 'write';
 
 export interface NodeSelectionOptions {
-  service: ServiceName;
+  /** The site the request is about; left out when any node of the network will do. */
+  service?: ServiceName;
   intent: RouteIntent;
   expectedNetworkId?: string;
   now?: number;
   pinnedNodeUrl?: string | null;
+  /** Also use addresses that only community nodes vouch for (the user's own choice). */
+  allowCommunity?: boolean;
 }
+
+/**
+ * How long a list of addresses is good for. It is fetched again only when the extension is in use
+ * and the list is older than this: an idle browser asks the network nothing.
+ */
+export const LISTING_MAX_AGE_MS = 6 * 60 * 60_000;
+
+/** A node's answer about itself (PoW difficulty, readiness) is trusted for this long before a write. */
+export const SNAPSHOT_MAX_AGE_MS = 60_000;
+
+/** Assumed for a node that has not answered anything yet, so that it gets its turn. */
+const UNKNOWN_RTT_MS = 400;
 
 /**
  * Normalizes a bsb-mesh node base URL.
@@ -45,6 +60,7 @@ export function normalizeNodeUrl(raw: string, allowLoopbackHttp = false): string
   }
 }
 
+/** An address known before anything was asked: built in (`seed`) or entered by the user (`custom`). */
 export function createSeedNodeRecord(
   url: string,
   source: MeshNodeRecord['source'] = 'seed',
@@ -52,62 +68,99 @@ export function createSeedNodeRecord(
   return {
     url,
     source,
+    byAnchor: source === 'seed',
     established: true,
     isAnchor: source === 'seed',
     enabledServices: [],
     submitPowBits: DEFAULT_SUBMIT_POW_BITS,
     votePowBits: DEFAULT_VOTE_POW_BITS,
+    profilePowBits: DEFAULT_VOTE_POW_BITS,
     lagEvents: 0,
     rttMs: null,
     consecutiveFailures: 0,
     lastCheckedAt: 0,
+    probedAt: 0,
     cooldownUntil: 0,
   };
 }
 
 /**
- * Merges live probe results (`/fed/v1/network` + `/api/capabilities`) into a node record,
- * returning null if the node belongs to a different bsb-mesh network_id.
+ * Takes over a node's list of addresses clients can use (`GET /mesh/v1/nodes`).
+ *
+ * Built-in and user-entered addresses always stay. Listed addresses that are no longer in the list
+ * go. What a node has shown about itself (response times, failures) is kept across lists.
  */
-export function applyProbeSnapshot(
+export function mergeNodeListing(
+  known: readonly MeshNodeRecord[],
+  listing: MeshNodeListing,
+  now: number = Date.now(),
+): MeshNodeRecord[] {
+  const byUrl = new Map<string, MeshNodeRecord>(known.map((n) => [n.url, n]));
+  const listed = new Set<string>();
+
+  for (const entry of listing.nodes ?? []) {
+    const url = normalizeNodeUrl(entry.url ?? '', false);
+    if (!url) continue;
+    listed.add(url);
+    const behind = entry.nodes?.[0];
+    const base = byUrl.get(url) ?? createSeedNodeRecord(url, 'listed');
+    byUrl.set(url, {
+      ...base,
+      // An address the user entered or that is built in keeps that standing.
+      byAnchor: base.source === 'listed' ? entry.by_anchor === true : base.byAnchor,
+      isAnchor: (entry.nodes ?? []).some((n) => n.is_anchor),
+      nodeName: behind?.name || base.nodeName,
+      nodePubkey: behind?.node_pubkey || base.nodePubkey,
+      version: entry.version || base.version,
+      enabledServices: Array.isArray(entry.sites) ? [...entry.sites] : base.enabledServices,
+      lastCheckedAt: now,
+    });
+  }
+
+  return [...byUrl.values()].filter((n) => n.source !== 'listed' || listed.has(n.url));
+}
+
+/**
+ * Takes over what a node says about itself (`GET /mesh/v1/network`), or returns null if it belongs
+ * to another network.
+ */
+export function applyNetworkSnapshot(
   existing: MeshNodeRecord,
-  snapshot: FedNetworkSnapshot,
-  capabilities: NodeCapabilities | null,
-  rttMs: number,
+  snapshot: MeshNetworkSnapshot,
   expectedNetworkId?: string,
   now: number = Date.now(),
 ): MeshNodeRecord | null {
-  if (expectedNetworkId && snapshot.self_node.network_id !== expectedNetworkId) {
+  if (expectedNetworkId && snapshot.network_id !== expectedNetworkId) {
     return null;
   }
-
   return {
     ...existing,
-    nodePubkey: snapshot.self_node.node_pubkey,
-    nodeName: snapshot.self_node.node_name,
-    networkId: snapshot.self_node.network_id,
-    genesisHash: snapshot.self_node.genesis_hash,
-    established: snapshot.trust.established,
-    isAnchor: capabilities?.isAnchor ?? snapshot.trust.self_is_anchor,
-    enabledServices: capabilities?.enabledServices ?? snapshot.self_node.enabled_services,
-    submitPowBits: snapshot.security?.effective_submit_pow_bits ?? DEFAULT_SUBMIT_POW_BITS,
-    votePowBits: snapshot.security?.effective_vote_pow_bits ?? DEFAULT_VOTE_POW_BITS,
-    siteRootsXor: snapshot.reconcile?.site_roots_xor,
-    globalRootXor: snapshot.reconcile?.global_root_xor,
-    lagEvents: 0,
-    rttMs: Math.max(0, Math.round(rttMs)),
-    consecutiveFailures: 0,
+    nodePubkey: snapshot.node_pubkey || existing.nodePubkey,
+    nodeName: snapshot.node_name || existing.nodeName,
+    version: snapshot.version || existing.version,
+    networkId: snapshot.network_id,
+    genesisHash: snapshot.genesis_hash,
+    established: snapshot.established !== false && snapshot.rules_supported !== false,
+    enabledServices: snapshot.enabled_services ?? existing.enabledServices,
+    submitPowBits: snapshot.pow?.effective_submit_pow_bits ?? DEFAULT_SUBMIT_POW_BITS,
+    votePowBits: snapshot.pow?.effective_vote_pow_bits ?? DEFAULT_VOTE_POW_BITS,
+    profilePowBits: snapshot.pow?.profile_pow_bits ?? DEFAULT_VOTE_POW_BITS,
+    statementPowBits: snapshot.pow?.statement_pow_bits ?? DEFAULT_SUBMIT_POW_BITS,
     lastCheckedAt: now,
-    cooldownUntil: 0,
+    probedAt: now,
   };
+}
+
+/** May requests go to this address without the user having said so? */
+export function isVouchedFor(node: MeshNodeRecord): boolean {
+  return node.source !== 'listed' || node.byAnchor;
 }
 
 /**
  * Selects ordered candidate nodes for a given site and read/write intent.
  *
- * Because all writes are native post-quantum `SignedEvent`s sent to `/fed/v1/events`,
- * ANY healthy established node hosting the site can ingest them (no dependency on legacy bridges).
- * For writes, nodes with lower effective PoW (non-surging) and lower latency are preferred.
+ * An address that only community nodes vouch for is left out unless the user chose to use those
+ * (or pinned it): a community node may answer as it likes, and nobody is to be taken there unasked.
  */
 export function rankNodesForRequest(
   nodes: readonly MeshNodeRecord[],
@@ -117,10 +170,16 @@ export function rankNodesForRequest(
   const pinned = options.pinnedNodeUrl ? normalizeNodeUrl(options.pinnedNodeUrl, true) : null;
 
   const eligible = nodes.filter((node) => {
-    if (pinned && node.url !== pinned) {
+    if (node.noAccess) {
       return false;
     }
-    if (!pinned && node.cooldownUntil > now) {
+    if (pinned) {
+      return node.url === pinned;
+    }
+    if (node.cooldownUntil > now) {
+      return false;
+    }
+    if (!options.allowCommunity && !isVouchedFor(node)) {
       return false;
     }
     if (
@@ -130,7 +189,11 @@ export function rankNodesForRequest(
     ) {
       return false;
     }
-    if (node.enabledServices.length > 0 && !node.enabledServices.includes(options.service)) {
+    if (
+      options.service &&
+      node.enabledServices.length > 0 &&
+      !node.enabledServices.includes(options.service)
+    ) {
       return false;
     }
     return true;
@@ -146,16 +209,13 @@ export function rankNodesForRequest(
     if (options.intent === 'write' && a.submitPowBits !== b.submitPowBits) {
       return a.submitPowBits - b.submitPowBits;
     }
-    if (a.lagEvents !== b.lagEvents) {
-      return a.lagEvents - b.lagEvents;
-    }
-    const rttA = a.rttMs ?? Number.MAX_SAFE_INTEGER;
-    const rttB = b.rttMs ?? Number.MAX_SAFE_INTEGER;
+    const rttA = a.rttMs ?? UNKNOWN_RTT_MS;
+    const rttB = b.rttMs ?? UNKNOWN_RTT_MS;
     if (rttA !== rttB) {
       return rttA - rttB;
     }
-    if (a.isAnchor !== b.isAnchor) {
-      return a.isAnchor ? -1 : 1;
+    if (a.byAnchor !== b.byAnchor) {
+      return a.byAnchor ? -1 : 1;
     }
     return a.url.localeCompare(b.url);
   });
@@ -170,6 +230,25 @@ export function recordNodeFailure(node: MeshNodeRecord, now: number = Date.now()
     consecutiveFailures,
     lastCheckedAt: now,
     cooldownUntil: now + backoffMs,
+  };
+}
+
+/**
+ * A node answered: it is healthy again, and its response time is remembered. Nodes are not asked
+ * anything just to time them; the time comes from the requests the user's videos need anyway.
+ */
+export function recordNodeSuccess(
+  node: MeshNodeRecord,
+  rttMs: number,
+  now: number = Date.now(),
+): MeshNodeRecord {
+  const sample = Math.max(0, Math.round(rttMs));
+  return {
+    ...node,
+    rttMs: node.rttMs === null ? sample : Math.round(node.rttMs * 0.7 + sample * 0.3),
+    consecutiveFailures: 0,
+    cooldownUntil: 0,
+    lastCheckedAt: now,
   };
 }
 

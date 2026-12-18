@@ -7,18 +7,21 @@ import {
 } from '../src/core/crypto';
 import { MAINNET_PROFILE } from '../src/core/networks';
 import {
-  fetchFedNetwork,
-  fetchNodeCapabilities,
-  fetchSkipSegmentsByHash,
+  fetchMeshNetwork,
+  fetchNodeListing,
+  fetchNodeRoots,
+  fetchSegmentsByHash,
   fetchUserInfoByKeyId,
-  postFedEvents,
-  postFedProfiles,
-  reportViewedSegment,
+  postMeshEvents,
+  postMeshProfiles,
+  reportSkippedSegment,
 } from '../src/mesh/protocol';
 import {
-  applyProbeSnapshot,
+  applyNetworkSnapshot,
   createSeedNodeRecord,
   evaluateRootConsensus,
+  mergeNodeListing,
+  rankNodesForRequest,
 } from '../src/mesh/router';
 
 const LIVE_MAINNET = process.env.BSB_E2E_MAINNET === '1';
@@ -26,24 +29,30 @@ const TESTNET_URL = process.env.BSB_E2E_TESTNET_URL;
 
 describe('optional live native protocol integration tests', () => {
   it.skipIf(!LIVE_MAINNET)(
-    'probes mainnet bootstrap seeds in parallel and verifies multi-node root consensus',
+    'takes the list of addresses from a built-in node and finds the nodes in agreement',
     async () => {
+      const seeds = MAINNET_PROFILE.bootstrapPeers.map((url) => createSeedNodeRecord(url));
+      const { data: listing } = await fetchNodeListing(seeds[0]!.url, { timeoutMs: 8_000 });
+      expect(listing.network_id).toBe(MAINNET_PROFILE.networkId);
+      const known = mergeNodeListing(seeds, listing);
+      // (Read-only: only the addresses anchors vouch for are asked.)
+      const inUse = rankNodesForRequest(known, { intent: 'read' });
+      expect(inUse.length).toBeGreaterThanOrEqual(2);
+
       const probeAll = async () =>
         Promise.all(
-          MAINNET_PROFILE.bootstrapPeers.map(async (url) => {
-            const [{ data: snap, rttMs }, { data: cap }] = await Promise.all([
-              fetchFedNetwork(url, { timeoutMs: 8_000 }),
-              fetchNodeCapabilities(url, { timeoutMs: 8_000 }),
+          inUse.map(async (node) => {
+            const [{ data: snap }, { data: roots }] = await Promise.all([
+              fetchMeshNetwork(node.url, { timeoutMs: 8_000 }),
+              fetchNodeRoots(node.url, { timeoutMs: 8_000 }),
             ]);
-            const rec = applyProbeSnapshot(
-              createSeedNodeRecord(url),
-              snap,
-              cap,
-              rttMs,
-              MAINNET_PROFILE.networkId,
-            );
+            const rec = applyNetworkSnapshot(node, snap, MAINNET_PROFILE.networkId);
             expect(rec).not.toBeNull();
-            return rec!;
+            return {
+              ...rec!,
+              globalRootXor: roots.global_root_xor,
+              siteRootsXor: roots.site_roots_xor,
+            };
           }),
         );
 
@@ -119,25 +128,27 @@ describe('optional live native protocol integration tests', () => {
         18,
       );
 
-      const ingest = await postFedEvents(url, [evBiliSponsor, evBiliAigc, evYtHook]);
+      const ingest = await postMeshEvents(url, [evBiliSponsor, evBiliAigc, evYtHook]);
       expect(ingest.result.accepted).toBe(3);
       expect(ingest.result.rejected).toBe(0);
 
       // 2. Read back Bilibili segments via hash-prefix and verify cid filtering
-      const readBack = await fetchSkipSegmentsByHash(
+      const readBack = await fetchSegmentsByHash(
         url,
+        'Bilibili',
         'BV1NativePQExt1',
-        { service: 'Bilibili', categories: ['sponsor', 'aigc_voiceover'], actionTypes: ['skip', 'full'] },
+        { categories: ['sponsor', 'aigc_voiceover'], actionTypes: ['skip', 'full'] },
         '998877',
         true,
       );
       expect(readBack.segments).toHaveLength(2);
       expect(readBack.segments.map((s) => s.UUID)).toContain(evBiliSponsor.event_id);
 
-      const otherPart = await fetchSkipSegmentsByHash(
+      const otherPart = await fetchSegmentsByHash(
         url,
+        'Bilibili',
         'BV1NativePQExt1',
-        { service: 'Bilibili', categories: ['sponsor', 'aigc_voiceover'], actionTypes: ['skip', 'full'] },
+        { categories: ['sponsor', 'aigc_voiceover'], actionTypes: ['skip', 'full'] },
         '111111',
         true,
       );
@@ -157,16 +168,16 @@ describe('optional live native protocol integration tests', () => {
         Date.now(),
         14,
       );
-      const voteIngest = await postFedEvents(url, [voteEv]);
+      const voteIngest = await postMeshEvents(url, [voteEv]);
       expect(voteIngest.result.accepted).toBe(1);
 
-      // 4. Report view count + self-sign display profile (`POST /fed/v1/profiles`)
-      await reportViewedSegment(url, evBiliSponsor.event_id);
+      // 4. Report view count + self-sign display profile (`POST /mesh/v1/profiles`)
+      await reportSkippedSegment(url, evBiliSponsor.event_id);
       const profile = await buildSignedDisplayProfileV1(kp, 'PQ Native Pioneer', 1, Date.now(), 14);
-      const profIngest = await postFedProfiles(url, [profile]);
+      const profIngest = await postMeshProfiles(url, [profile]);
       expect(profIngest.result.accepted).toBe(1);
 
-      // 5. Verify publicUserID = key_id lookup reflects self-signed display name & submissions
+      // 5. Verify the key's public statistics reflect self-signed display name & submissions
       const info = await fetchUserInfoByKeyId(url, kp.keyId);
       expect(info.userName).toBe('PQ Native Pioneer');
       expect(info.segmentCount).toBeGreaterThanOrEqual(3);

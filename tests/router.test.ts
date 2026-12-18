@@ -1,31 +1,40 @@
 import { describe, expect, it } from 'vitest';
 import { MAINNET_PROFILE } from '../src/core/networks';
-import type { MeshNodeRecord } from '../src/core/types';
+import type { MeshNetworkSnapshot, MeshNodeListing, MeshNodeRecord } from '../src/core/types';
 import {
+  applyNetworkSnapshot,
+  createSeedNodeRecord,
   evaluateRootConsensus,
+  mergeNodeListing,
   normalizeNodeUrl,
   rankNodesForRequest,
   recordNodeFailure,
+  recordNodeSuccess,
 } from '../src/mesh/router';
 
 function makeNode(overrides: Partial<MeshNodeRecord>): MeshNodeRecord {
   return {
     url: 'https://node.example.com',
-    source: 'discovered',
+    source: 'listed',
+    byAnchor: true,
     networkId: MAINNET_PROFILE.networkId,
     established: true,
     isAnchor: false,
     enabledServices: ['Bilibili', 'YouTube'],
     submitPowBits: 18,
     votePowBits: 14,
+    profilePowBits: 14,
     lagEvents: 0,
     rttMs: 50,
     consecutiveFailures: 0,
     lastCheckedAt: 1000,
+    probedAt: 1000,
     cooldownUntil: 0,
     ...overrides,
   };
 }
+
+const urls = (nodes: readonly MeshNodeRecord[]) => nodes.map((n) => n.url);
 
 describe('mesh node router & consensus verification', () => {
   it('normalizes HTTPS URLs and blocks insecure remote HTTP', () => {
@@ -44,69 +53,130 @@ describe('mesh node router & consensus verification', () => {
       submitPowBits: 22, // under surge uplift
       enabledServices: ['Bilibili'],
     });
-    const calmAnchor = makeNode({
-      url: 'https://anchor.example.com',
-      rttMs: 80,
-      isAnchor: true,
-      submitPowBits: 18,
-      enabledServices: ['Bilibili', 'YouTube'],
-    });
-    const calmCommunity = makeNode({
-      url: 'https://comm.example.com',
-      rttMs: 25,
-      isAnchor: false,
-      submitPowBits: 18,
-      enabledServices: ['Bilibili', 'YouTube'],
-    });
-    const wrongNetwork = makeNode({
-      url: 'https://wrong.example.com',
-      rttMs: 5,
-      networkId: '0000',
-    });
-
-    const nodes = [fastBiliOnly, calmAnchor, calmCommunity, wrongNetwork];
+    const calmSlow = makeNode({ url: 'https://slow.example.com', rttMs: 80 });
+    const calmFast = makeNode({ url: 'https://quick.example.com', rttMs: 25 });
+    const wrongNetwork = makeNode({ url: 'https://wrong.example.com', rttMs: 5, networkId: '0000' });
+    const resting = makeNode({ url: 'https://resting.example.com', rttMs: 1, cooldownUntil: 9000 });
+    const nodes = [fastBiliOnly, calmSlow, calmFast, wrongNetwork, resting];
+    const ask = { expectedNetworkId: MAINNET_PROFILE.networkId, now: 2000 };
 
     // Read on Bilibili picks fastest healthy node regardless of surge PoW
-    const biliReads = rankNodesForRequest(nodes, {
-      service: 'Bilibili',
-      intent: 'read',
-      expectedNetworkId: MAINNET_PROFILE.networkId,
-      now: 2000,
-    });
-    expect(biliReads.map((n) => n.url)).toEqual([
+    expect(urls(rankNodesForRequest(nodes, { service: 'Bilibili', intent: 'read', ...ask }))).toEqual([
       'https://fast-bili.example.com',
-      'https://comm.example.com',
-      'https://anchor.example.com',
+      'https://quick.example.com',
+      'https://slow.example.com',
     ]);
-
     // Read on YouTube skips Bilibili-only node
-    const ytReads = rankNodesForRequest(nodes, {
-      service: 'YouTube',
-      intent: 'read',
-      expectedNetworkId: MAINNET_PROFILE.networkId,
-      now: 2000,
-    });
-    expect(ytReads.map((n) => n.url)).toEqual([
-      'https://comm.example.com',
-      'https://anchor.example.com',
+    expect(urls(rankNodesForRequest(nodes, { service: 'YouTube', intent: 'read', ...ask }))).toEqual([
+      'https://quick.example.com',
+      'https://slow.example.com',
     ]);
-
     // Native write prefers nodes without surge PoW uplift, then lowest RTT
-    const writes = rankNodesForRequest(nodes, {
-      service: 'Bilibili',
-      intent: 'write',
-      expectedNetworkId: MAINNET_PROFILE.networkId,
-      now: 2000,
-    });
-    expect(writes.map((n) => n.url)).toEqual([
-      'https://comm.example.com',
-      'https://anchor.example.com',
+    expect(urls(rankNodesForRequest(nodes, { service: 'Bilibili', intent: 'write', ...ask }))).toEqual([
+      'https://quick.example.com',
+      'https://slow.example.com',
       'https://fast-bili.example.com',
     ]);
+    // Without a site, any node of the network will do (asking for the list of addresses).
+    expect(rankNodesForRequest(nodes, { intent: 'read', ...ask })).toHaveLength(3);
   });
 
-  it('applies exponential circuit-breaker cooldown on failures', () => {
-    const base = makeNode({ url: 'https://flaky.example.com' });
+  it('takes nobody to an address that only community nodes vouch for, unless the user chose so', () => {
+    const anchorSlow = makeNode({ url: 'https://anchor.example.com', rttMs: 900 });
+    const communityFast = makeNode({ url: 'https://community.example.com', rttMs: 10, byAnchor: false });
+    const own = { ...createSeedNodeRecord('http://127.0.0.1:9876', 'custom'), rttMs: 500 };
+    const nodes = [anchorSlow, communityFast, own];
+    const ask = { service: 'Bilibili', intent: 'read' as const, now: 2000 };
+
+    // However fast it is.
+    expect(urls(rankNodesForRequest(nodes, ask))).toEqual([
+      'http://127.0.0.1:9876',
+      'https://anchor.example.com',
+    ]);
+    expect(urls(rankNodesForRequest(nodes, { ...ask, allowCommunity: true }))[0]).toBe(
+      'https://community.example.com',
+    );
+    // A node the browser may not be sent to is never used, not even when it is pinned.
+    const shut = { ...anchorSlow, url: 'https://shut.example.com', rttMs: 1, noAccess: true };
+    expect(urls(rankNodesForRequest([shut, anchorSlow], ask))).toEqual(['https://anchor.example.com']);
+    expect(rankNodesForRequest([shut], { ...ask, pinnedNodeUrl: shut.url })).toEqual([]);
+    // Pinning it is the user's choice as well, and then nothing else is used.
+    expect(
+      urls(rankNodesForRequest(nodes, { ...ask, pinnedNodeUrl: 'https://community.example.com' })),
+    ).toEqual(['https://community.example.com']);
+  });
+
+  it('takes over a list of addresses and keeps what is built in or the user\'s own', () => {
+    const seed = createSeedNodeRecord('https://bsb-mesh01.mumudada.xyz', 'seed');
+    const own = createSeedNodeRecord('http://127.0.0.1:9876', 'custom');
+    const listing: MeshNodeListing = {
+      network_id: MAINNET_PROFILE.networkId,
+      nodes: [
+        {
+          url: 'https://bsb-mesh01.mumudada.xyz/',
+          by_anchor: true,
+          sites: ['Bilibili', 'YouTube'],
+          version: '0.1.7',
+          nodes: [{ name: 'bsb-mesh01', node_pubkey: 'aa', is_anchor: true }],
+        },
+        {
+          url: 'https://bsb-mesh03.mumudada.xyz',
+          by_anchor: false,
+          sites: ['Bilibili'],
+          nodes: [{ name: 'bsb-mesh03', node_pubkey: 'cc', is_anchor: false }],
+        },
+        { url: 'http://insecure.example.com', by_anchor: true },
+        { url: 'not a url', by_anchor: true },
+      ],
+    };
+    const merged = mergeNodeListing([seed, own], listing, 5000);
+    expect(urls(merged)).toEqual([
+      'https://bsb-mesh01.mumudada.xyz',
+      'http://127.0.0.1:9876',
+      'https://bsb-mesh03.mumudada.xyz',
+    ]);
+    const [first, , third] = merged;
+    expect(first).toMatchObject({ source: 'seed', nodeName: 'bsb-mesh01', isAnchor: true, version: '0.1.7' });
+    expect(third).toMatchObject({ source: 'listed', byAnchor: false, enabledServices: ['Bilibili'] });
+
+    // What a node has shown about itself survives the next list; an address that left the list goes.
+    const timed = merged.map((n) => (n.url === third!.url ? recordNodeSuccess(n, 120, 6000) : n));
+    const again = mergeNodeListing(timed, listing, 7000);
+    expect(again.find((n) => n.url === third!.url)?.rttMs).toBe(120);
+    const shorter = mergeNodeListing(again, { ...listing, nodes: listing.nodes.slice(0, 1) }, 8000);
+    expect(urls(shorter)).toEqual(['https://bsb-mesh01.mumudada.xyz', 'http://127.0.0.1:9876']);
+  });
+
+  it('takes over what a node says about itself and refuses a node of another network', () => {
+    const snapshot: MeshNetworkSnapshot = {
+      protocol: 'bsb-mesh/v1',
+      version: '0.1.7',
+      network_id: MAINNET_PROFILE.networkId,
+      genesis_hash: MAINNET_PROFILE.genesisHash,
+      node_pubkey: 'aa',
+      node_name: 'bsb-mesh01',
+      established: true,
+      enabled_services: ['Bilibili'],
+      pow: { effective_submit_pow_bits: 22, effective_vote_pow_bits: 18, profile_pow_bits: 14 },
+    };
+    const node = createSeedNodeRecord('https://bsb-mesh01.mumudada.xyz');
+    const updated = applyNetworkSnapshot(node, snapshot, MAINNET_PROFILE.networkId, 4000);
+    expect(updated).toMatchObject({
+      submitPowBits: 22,
+      votePowBits: 18,
+      enabledServices: ['Bilibili'],
+      established: true,
+      probedAt: 4000,
+    });
+    expect(applyNetworkSnapshot(node, snapshot, 'another-network')).toBeNull();
+    expect(
+      applyNetworkSnapshot(node, { ...snapshot, established: false }, MAINNET_PROFILE.networkId)
+        ?.established,
+    ).toBe(false);
+  });
+
+  it('rests a failing node longer each time and remembers response times of real requests', () => {
+    const base = makeNode({ url: 'https://flaky.example.com', rttMs: null });
     const f1 = recordNodeFailure(base, 10_000);
     expect(f1.consecutiveFailures).toBe(1);
     expect(f1.cooldownUntil).toBe(25_000);
@@ -114,6 +184,18 @@ describe('mesh node router & consensus verification', () => {
     const f2 = recordNodeFailure(f1, 30_000);
     expect(f2.consecutiveFailures).toBe(2);
     expect(f2.cooldownUntil).toBe(60_000);
+
+    const ok = recordNodeSuccess(f2, 200, 70_000);
+    expect(ok).toMatchObject({ consecutiveFailures: 0, cooldownUntil: 0, rttMs: 200 });
+    // One slow answer does not throw a node far back.
+    expect(recordNodeSuccess(ok, 1200, 71_000).rttMs).toBe(500);
+
+    // A node that has not answered anything yet gets its turn before a slow one.
+    const fresh = makeNode({ url: 'https://new.example.com', rttMs: null });
+    const slow = makeNode({ url: 'https://slow.example.com', rttMs: 900 });
+    expect(urls(rankNodesForRequest([slow, fresh], { service: 'Bilibili', intent: 'read' }))[0]).toBe(
+      'https://new.example.com',
+    );
   });
 
   it('detects matching and mismatched cross-node root hashes', () => {

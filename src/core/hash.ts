@@ -1,4 +1,4 @@
-import type { ActionType, SegmentCategory, ServiceName, SkipSegment } from './types';
+import type { ServiceName, SkipSegment } from './types';
 
 export const DEFAULT_HASH_PREFIX_LENGTH = 4;
 
@@ -19,7 +19,7 @@ export async function sha256Hex(input: string): Promise<string> {
 
 /**
  * Returns the privacy-preserving hash prefix of a video ID for
- * `GET /api/skipSegments/{prefix}`.
+ * `GET /mesh/v1/segments/{service}/{prefix}`.
  */
 export async function videoIdHashPrefix(
   videoId: string,
@@ -30,37 +30,31 @@ export async function videoIdHashPrefix(
   return { hash, prefix: hash.slice(0, clamped) };
 }
 
-export interface SkipSegmentsQueryParams {
-  service: ServiceName;
-  categories: readonly SegmentCategory[];
-  actionTypes: readonly ActionType[];
+/**
+ * How many characters of a video's hash a lookup sends. Four make 65,536 groups, which is enough
+ * for Bilibili. YouTube holds so many videos that a group of four is hundreds of videos large, so
+ * five are used there, as the YouTube clients of SponsorBlock do.
+ */
+export function hashPrefixLengthFor(service: ServiceName): number {
+  return service === 'YouTube' ? 5 : DEFAULT_HASH_PREFIX_LENGTH;
 }
 
 /**
- * Builds a canonicalized query string with sorted parameters so identical
- * requests maximize Cloudflare edge cache hit ratios on bsb-mesh nodes.
+ * Path of `GET /mesh/v1/segments/{service}/{prefix}`.
  *
- * Note: `cid` is intentionally omitted from hash-prefix URLs because bsb-mesh
- * returns per-segment `cid` metadata inside the cached prefix response, and
- * the client filters locally via `filterSegmentsByCid`.
+ * It carries no query: the node then answers with every category and action type, and the
+ * extension keeps what the user wants. That way everybody asks with the same address, which the
+ * edge cache in front of a node answers, and the address says nothing about a user's settings.
+ * `cid` is not part of it either: the answer names the part of each segment, see
+ * `filterSegmentsByCid`.
  */
-export function buildCanonicalSkipSegmentsPath(
-  prefix: string,
-  params: SkipSegmentsQueryParams,
-): string {
-  const search = new URLSearchParams();
-  const sortedCategories = [...new Set(params.categories)].sort();
-  const sortedActions = [...new Set(params.actionTypes)].sort();
+export function meshSegmentsPath(service: ServiceName, prefix: string): string {
+  return `/mesh/v1/segments/${encodeURIComponent(service)}/${encodeURIComponent(prefix.toLowerCase())}`;
+}
 
-  for (const cat of sortedCategories) {
-    search.append('category', cat);
-  }
-  for (const action of sortedActions) {
-    search.append('actionType', action);
-  }
-  search.set('service', params.service);
-
-  return `/api/skipSegments/${encodeURIComponent(prefix.toLowerCase())}?${search.toString()}`;
+/** Path of `GET /mesh/v1/locks/{service}/{prefix}`. */
+export function meshLocksPath(service: ServiceName, prefix: string): string {
+  return `/mesh/v1/locks/${encodeURIComponent(service)}/${encodeURIComponent(prefix.toLowerCase())}`;
 }
 
 /**

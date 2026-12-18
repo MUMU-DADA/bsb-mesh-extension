@@ -1,3 +1,4 @@
+import { avToBv, episodeIdIn, parseSeasonEpisodes, type BangumiEpisode } from './ids';
 import type { MediaContext, SegmentCategory } from '../../core/types';
 import type {
   ChannelInfo,
@@ -27,8 +28,19 @@ export const BILIBILI_CATEGORIES: readonly SegmentCategory[] = [
   'aigc_overall',
 ] as const;
 
-const BILIBILI_VIDEO_PATH_RE =
-  /^\/(?:video|bangumi\/play|festival\/[^/]+)\/(BV[0-9A-Za-z]+|av\d+|ep\d+|ss\d+)/i;
+/**
+ * Visitors from abroad get the same pages under a language prefix: the page at `/video/BV…`
+ * sends them on to `/en/video/BV…`. Both addresses are one site and one video, so the prefix is
+ * optional here. It only counts in front of a path that is known, never on its own.
+ */
+const LOCALE_PREFIX = '(?:\\/[a-z]{2}(?:-[a-z]{2,4})?)?';
+
+const BILIBILI_VIDEO_PATH_RE = new RegExp(
+  `^${LOCALE_PREFIX}\\/(?:video|bangumi\\/play|festival\\/[^/]+)\\/(BV[0-9A-Za-z]+|av\\d+|ep\\d+|ss\\d+)`,
+  'i',
+);
+
+const BILIBILI_LIST_PATH_RE = new RegExp(`^${LOCALE_PREFIX}\\/(?:list|medialist)\\/`, 'i');
 
 interface BiliPageEntry {
   page: number;
@@ -138,6 +150,44 @@ async function fetchBilibiliCidViaApi(
   return undefined;
 }
 
+const seasonCache = new Map<string, BangumiEpisode[]>();
+
+/** The episodes of the season a bangumi page belongs to, asked for by episode or by season. */
+async function fetchSeasonEpisodes(id: string): Promise<BangumiEpisode[]> {
+  const cached = seasonCache.get(id);
+  if (cached) return cached;
+  const query = id.startsWith('ep') ? `ep_id=${id.slice(2)}` : `season_id=${id.slice(2)}`;
+  try {
+    const res = await fetch(`https://api.bilibili.com/pgc/view/web/season?${query}`, {
+      credentials: 'omit',
+    });
+    if (!res.ok) return [];
+    const episodes = parseSeasonEpisodes(await res.json());
+    if (episodes.length > 0) seasonCache.set(id, episodes);
+    return episodes;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Which episode a bangumi page plays, as BV number and `cid`. The address names the episode
+ * (`ep…`); on a season's address (`ss…`) the page's own link to itself does.
+ */
+async function resolveBangumiEpisode(id: string, doc: Document): Promise<BangumiEpisode | null> {
+  const episodes = await fetchSeasonEpisodes(id);
+  if (episodes.length === 0) return null;
+  const epId = id.startsWith('ep')
+    ? Number(id.slice(2))
+    : (episodeIdIn(doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href) ??
+      episodeIdIn(doc.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.content));
+  if (epId === null) {
+    // A season's address without a hint: it starts with its first episode.
+    return id.startsWith('ss') ? (episodes[0] ?? null) : null;
+  }
+  return episodes.find((episode) => episode.epId === epId) ?? null;
+}
+
 export class BilibiliAdapter implements SiteAdapter {
   readonly service = 'Bilibili' as const;
   readonly usesCid = true;
@@ -161,7 +211,7 @@ export class BilibiliAdapter implements SiteAdapter {
       (aidParam && /^\d+$/.test(aidParam) ? `av${aidParam}` : null);
 
     // Fallback for Bilibili watchlater / medialist pages before bvid appears in query string.
-    if (!rawId && doc && /^\/(?:list|medialist)\//.test(url.pathname)) {
+    if (!rawId && doc && BILIBILI_LIST_PATH_RE.test(url.pathname)) {
       const link = doc.querySelector<HTMLAnchorElement>(
         '.video-info-title a[href*="/video/BV"], a.video-title[href*="/video/BV"], link[rel="canonical"][href*="/video/BV"]',
       );
@@ -175,9 +225,14 @@ export class BilibiliAdapter implements SiteAdapter {
     if (!rawId) {
       return null;
     }
-    const videoId = rawId.toLowerCase().startsWith('bv')
+    const lower = rawId.toLowerCase();
+    // Segments are stored under the BV number: the old `av` number is turned into it here, a
+    // bangumi's `ep…` / `ss…` in `resolveMediaContext` (Bilibili has to be asked for that).
+    const videoId = lower.startsWith('bv')
       ? `BV${rawId.slice(2)}`
-      : rawId.toLowerCase();
+      : lower.startsWith('av')
+        ? (avToBv(lower.slice(2)) ?? lower)
+        : lower;
     const rawPart = Number(url.searchParams.get('p') ?? '1');
     const partIndex = Number.isInteger(rawPart) && rawPart >= 1 ? rawPart : 1;
     const queryCid = url.searchParams.get('cid');
@@ -191,10 +246,19 @@ export class BilibiliAdapter implements SiteAdapter {
       cid,
       partIndex,
       url: url.href,
+      ...(/^(?:ep|ss)\d+$/.test(videoId) ? { provisional: true } : {}),
     };
   }
 
-  async resolveMediaContext(base: MediaContext, doc: Document): Promise<MediaContext> {
+  async resolveMediaContext(base: MediaContext, doc: Document): Promise<MediaContext | null> {
+    if (/^(?:ep|ss)\d+$/.test(base.videoId)) {
+      // Without the BV number there is nothing to ask the network about: asking for "ep…" would
+      // find nothing, and a segment submitted under it would be lost to everybody else.
+      const episode = await resolveBangumiEpisode(base.videoId, doc);
+      return episode
+        ? { ...base, videoId: episode.bvid, cid: String(episode.cid), provisional: false }
+        : null;
+    }
     if (base.cid) {
       return base;
     }
@@ -253,6 +317,14 @@ export class BilibiliAdapter implements SiteAdapter {
       doc.querySelector<HTMLElement>('.bpx-player-progress') ??
       doc.querySelector<HTMLElement>('.bpx-player-progress-wrap') ??
       doc.querySelector<HTMLElement>('.bilibili-player-video-progress-bar')
+    );
+  }
+
+  /** The 2-pixel bar at the bottom edge while the control bar is hidden. */
+  findMiniProgressBarHost(doc: Document): HTMLElement | null {
+    return (
+      doc.querySelector<HTMLElement>('.bpx-player-shadow-progress-schedule-wrap') ??
+      doc.querySelector<HTMLElement>('.bpx-player-shadow-progress-area')
     );
   }
 

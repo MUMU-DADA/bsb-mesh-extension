@@ -6,16 +6,19 @@ Clean-room, native post-quantum multi-site browser extension for **[bsb-mesh](ht
 
 - **Native Suite-1 Post-Quantum Identity (`Ed25519 + ML-DSA-44`)**:
   - Local 32-byte master seed (`64-hex`, compatible with `bsb-mesh keygen` secret key format) **never leaves the browser**.
-  - All segment submissions (`segment.submit`), votes (`segment.vote`), and display names (`SignedDisplayProfile v=1`) are JCS-canonicalized, PoW-mined, and hybrid-signed locally, then broadcast directly to `/fed/v1/events` and `/fed/v1/profiles` — zero dependency on legacy unsigned bridges.
+  - All segment submissions (`segment.submit`), votes (`segment.vote`), and display names (`SignedDisplayProfile v=1`) are JCS-canonicalized, PoW-mined, and hybrid-signed locally, then handed to a node through the client interface (`POST /mesh/v1/events`, `POST /mesh/v1/profiles`) — zero dependency on legacy unsigned bridges.
+  - The seed is stored apart from the settings; scripts in video pages cannot read it, and it is not part of a settings export.
   - Byte-for-byte verified against `bsb-mesh/docs/vectors/hybrid_test_vectors.json`.
 - **Decentralized Mesh Routing**:
-  - Built-in `bsb-mesh-mainnet` profile (`network_id` pinned), automatic peer discovery (`/fed/v1/network` + `/api/capabilities`), site-aware routing, surge-PoW awareness, exponential failover, and multi-node root hash (`global_root_xor` / `site_roots_xor`) consensus verification.
-- **Privacy & Edge-Cache Friendly**: Canonicalized 4-hex SHA-256 hash-prefix queries (`/api/skipSegments/{prefix}`) with local `cid` filtering for multi-part Bilibili videos.
+  - Built-in `bsb-mesh-mainnet` profile (`network_id` pinned), node addresses from `GET /mesh/v1/nodes` (answered by the edge cache; fetched only while the extension is in use, at most every six hours — an idle browser asks the network nothing), site-aware routing, surge-PoW awareness, exponential failover, and on request a comparison of the nodes' root hashes (`global_root_xor` / `site_roots_xor`).
+  - Only addresses that anchor nodes vouch for are used, unless the user allows community nodes or pins one.
+  - Every request names the extension, its version, browser and system in its `Accept` header (`src/core/client-mark.ts`), so that nodes can count their clients without identifying anybody.
+- **Privacy & Edge-Cache Friendly**: SHA-256 hash-prefix queries (`/mesh/v1/segments/{service}/{prefix}`; 4 characters on Bilibili, 5 on YouTube) without any query string, so everybody asks with the same address; categories and the `cid` of multi-part Bilibili videos are filtered locally. The one read that names a video (why a category is locked) only happens when the user opens the panel. See [PRIVACY.md](PRIVACY.md).
 - **Full Playback & Co-Creation Workflow**:
   - Auto-skip (with adjacent chaining), manual prompt, auto-mute (with mute-state restoration), undo skip, rewind re-arming, POI highlights, chapters, and full-video / Bilibili AIGC badges.
   - Platform pre-roll ad isolation (pauses skipping & hides progress bar bands during YouTube ads).
   - Style-isolated Shadow DOM overlays, colored progress bar bands, player control bar buttons, in-player segment list, native signed voting, and timestamp submission drawer.
-- **Extensible Multi-Site Architecture & Minimal Permissions**: Only `storage` and `alarms` (no `<all_urls>`), targeting Chrome, Edge, and Firefox (MV3).
+- **Extensible Multi-Site Architecture & Minimal Permissions**: Only `storage` (no `<all_urls>`, no timer), targeting Chrome, Edge, and Firefox (MV3).
 
 ## Development & Loading
 

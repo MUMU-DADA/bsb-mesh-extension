@@ -1,27 +1,42 @@
+import type { AvatarBody } from '../core/avatar';
+import { clientAccept } from '../core/client-mark';
+import type { SignedStatementV1 } from '../core/statements';
 import type { SignedDisplayProfileV1, SignedEventV2 } from '../core/crypto';
 import {
-  buildCanonicalSkipSegmentsPath,
   filterSegmentsByCid,
+  hashPrefixLengthFor,
+  meshLocksPath,
+  meshSegmentsPath,
   videoIdHashPrefix,
-  type SkipSegmentsQueryParams,
 } from '../core/hash';
 import type {
-  FedNetworkSnapshot,
+  ActionType,
   HashedVideoResult,
   LockCategoryItem,
-  NodeCapabilities,
+  MeshNetworkSnapshot,
+  MeshNodeListing,
+  NodeRootSample,
   SegmentCategory,
   ServiceName,
   SkipSegment,
   UserInfoResponse,
 } from '../core/types';
 
+/**
+ * Everything the extension asks of a node goes through the interface for clients, `/mesh/v1/*`
+ * (bsb-mesh: docs/PROTOCOL.md, section 9). The one exception is `fetchNodeRoots`, which reads a
+ * node's fingerprints from `/fed/v1/info` when the user asks to compare the nodes with each other.
+ *
+ * Every request says who is asking (this extension, its version, browser and system) in its
+ * `Accept` header: see `core/client-mark.ts`.
+ */
+
 export interface FetchOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
 }
 
-export interface FedIngestResult {
+export interface MeshIngestResult {
   accepted: number;
   duplicates: number;
   rejected: number;
@@ -44,6 +59,9 @@ async function fetchWithTimeout(
   try {
     const response = await fetch(url, {
       ...init,
+      // Nothing of the user's travels along: no cookies, no page address.
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
       signal: controller.signal,
     });
     const rttMs = performance.now() - start;
@@ -54,71 +72,97 @@ async function fetchWithTimeout(
   }
 }
 
+async function failure(response: Response, url: string): Promise<Error> {
+  const errText = await response.text().catch(() => '');
+  return new Error(
+    `HTTP ${response.status} from ${url}${errText ? `: ${errText.slice(0, 140)}` : ''}`,
+  );
+}
+
 async function fetchJson<T>(
   url: string,
   options: FetchOptions = {},
 ): Promise<{ data: T; rttMs: number }> {
   const { response, rttMs } = await fetchWithTimeout(
     url,
-    { method: 'GET', headers: { Accept: 'application/json' } },
+    { method: 'GET', headers: { Accept: clientAccept() } },
     options,
   );
   if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(
-      `HTTP ${response.status} from ${url}${errText ? `: ${errText.slice(0, 140)}` : ''}`,
-    );
+    throw await failure(response, url);
   }
   const data = (await response.json()) as T;
   return { data, rttMs };
 }
 
-export async function fetchNodeCapabilities(
+/**
+ * The addresses clients can use, as one node sees them (`GET /mesh/v1/nodes`). The answer is the
+ * same for everybody and is served by the edge cache, so asking costs a node next to nothing.
+ */
+export async function fetchNodeListing(
   baseUrl: string,
   options?: FetchOptions,
-): Promise<{ data: NodeCapabilities; rttMs: number }> {
-  return fetchJson<NodeCapabilities>(`${baseUrl}/api/capabilities`, options);
-}
-
-export async function fetchFedNetwork(
-  baseUrl: string,
-  options?: FetchOptions,
-): Promise<{ data: FedNetworkSnapshot; rttMs: number }> {
-  return fetchJson<FedNetworkSnapshot>(`${baseUrl}/fed/v1/network`, options);
+): Promise<{ data: MeshNodeListing; rttMs: number }> {
+  const res = await fetchJson<MeshNodeListing>(`${baseUrl}/mesh/v1/nodes`, options);
+  if (!res.data || !Array.isArray(res.data.nodes)) {
+    throw new Error(`Malformed node list from ${baseUrl}`);
+  }
+  return res;
 }
 
 /**
- * Fetches skip segments using privacy-preserving 4-hex hash-prefix lookup,
- * matches the exact `videoID`, and filters locally by `cid` when applicable.
+ * What a node says about itself (`GET /mesh/v1/network`): its network, whether it is ready, and how
+ * much proof of work it wants right now. A node answers this itself every time (it is not cached),
+ * so it is only asked before a write and when the user looks at the node list.
  */
-export async function fetchSkipSegmentsByHash(
+export async function fetchMeshNetwork(
   baseUrl: string,
+  options?: FetchOptions,
+): Promise<{ data: MeshNetworkSnapshot; rttMs: number }> {
+  return fetchJson<MeshNetworkSnapshot>(`${baseUrl}/mesh/v1/network`, options);
+}
+
+export interface SegmentFilter {
+  categories: readonly SegmentCategory[];
+  actionTypes: readonly ActionType[];
+}
+
+/**
+ * Fetches the segments of a video by the first characters of the hash of its ID
+ * (`GET /mesh/v1/segments/{service}/{prefix}`), finds the video in the answer, and keeps the
+ * categories, action types and (on sites with parts) the part that are wanted. The node learns
+ * neither the video nor those choices.
+ */
+export async function fetchSegmentsByHash(
+  baseUrl: string,
+  service: ServiceName,
   videoId: string,
-  params: SkipSegmentsQueryParams,
+  filter: SegmentFilter,
   cid: string | undefined,
   usesCid: boolean,
   options?: FetchOptions,
 ): Promise<{ segments: SkipSegment[]; rttMs: number }> {
-  const { prefix } = await videoIdHashPrefix(videoId);
-  const path = buildCanonicalSkipSegmentsPath(prefix, params);
+  const { prefix } = await videoIdHashPrefix(videoId, hashPrefixLengthFor(service));
+  const url = `${baseUrl}${meshSegmentsPath(service, prefix)}`;
   const { response, rttMs } = await fetchWithTimeout(
-    `${baseUrl}${path}`,
-    { method: 'GET', headers: { Accept: 'application/json' } },
+    url,
+    { method: 'GET', headers: { Accept: clientAccept() } },
     options,
   );
   if (response.status === 404) {
     return { segments: [], rttMs };
   }
   if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(
-      `HTTP ${response.status} from ${baseUrl}${path}${errText ? `: ${errText.slice(0, 140)}` : ''}`,
-    );
+    throw await failure(response, url);
   }
   const payload = (await response.json()) as HashedVideoResult[];
-  const match = payload.find((entry) => entry.videoID === videoId);
-  const segments = filterSegmentsByCid(match?.segments ?? [], cid, usesCid);
-  return { segments, rttMs };
+  const match = Array.isArray(payload) ? payload.find((entry) => entry.videoID === videoId) : null;
+  const wanted = (match?.segments ?? []).filter(
+    (seg) =>
+      (filter.categories.length === 0 || filter.categories.includes(seg.category)) &&
+      (filter.actionTypes.length === 0 || filter.actionTypes.includes(seg.actionType)),
+  );
+  return { segments: filterSegmentsByCid(wanted, cid, usesCid), rttMs };
 }
 
 /** Fetches moderator-locked categories for a video via hash-prefix lookup. */
@@ -128,11 +172,10 @@ export async function fetchLockCategoriesByHash(
   service: ServiceName,
   options?: FetchOptions,
 ): Promise<SegmentCategory[]> {
-  const { prefix } = await videoIdHashPrefix(videoId);
-  const search = new URLSearchParams({ service });
+  const { prefix } = await videoIdHashPrefix(videoId, hashPrefixLengthFor(service));
   const { response } = await fetchWithTimeout(
-    `${baseUrl}/api/lockCategories/${encodeURIComponent(prefix)}?${search.toString()}`,
-    { method: 'GET', headers: { Accept: 'application/json' } },
+    `${baseUrl}${meshLocksPath(service, prefix)}`,
+    { method: 'GET', headers: { Accept: clientAccept() } },
     options,
   );
   if (response.status === 404 || !response.ok) {
@@ -160,9 +203,12 @@ export interface LockReasonApiItem {
 }
 
 /**
- * Fetches human-readable moderator lock reasons via `GET /api/lockReason`.
- * Only called when `fetchLockCategoriesByHash` already reported locked categories,
- * preserving privacy-first hash-prefix lookups for all normal videos.
+ * Fetches the moderators' reasons for the locked categories of a video
+ * (`GET /mesh/v1/lock-reasons/{service}/{video_id}`).
+ *
+ * This is the one read that names the video itself instead of a hash prefix. It is therefore not
+ * part of loading a page: the background worker only calls it for `FETCH_LOCK_REASONS`, which the
+ * pages send when the user opens the panel on a video with locked categories.
  */
 export async function fetchLockReasons(
   baseUrl: string,
@@ -172,21 +218,20 @@ export async function fetchLockReasons(
   options?: FetchOptions,
 ): Promise<Partial<Record<SegmentCategory, string>>> {
   if (categories.length === 0) return {};
-  const search = new URLSearchParams({
-    videoID: videoId,
-    service,
-    categories: JSON.stringify(categories),
-  });
+  const url = `${baseUrl}/mesh/v1/lock-reasons/${encodeURIComponent(service)}/${encodeURIComponent(videoId)}`;
   const { response } = await fetchWithTimeout(
-    `${baseUrl}/api/lockReason?${search.toString()}`,
-    { method: 'GET', headers: { Accept: 'application/json' } },
+    url,
+    { method: 'GET', headers: { Accept: clientAccept() } },
     options,
   );
-  if (!response.ok) return {};
+  if (response.status === 404) return {};
+  if (!response.ok) {
+    throw await failure(response, url);
+  }
   const items = (await response.json()) as LockReasonApiItem[];
   const map: Partial<Record<SegmentCategory, string>> = {};
   for (const item of items) {
-    if (!item || !item.category) continue;
+    if (!item || !item.category || !categories.includes(item.category)) continue;
     const reason = (item.reason ?? '').trim();
     if (reason) {
       map[item.category] = item.userName ? `${reason} (${item.userName})` : reason;
@@ -195,152 +240,170 @@ export async function fetchLockReasons(
   return map;
 }
 
+async function postSigned(
+  url: string,
+  body: unknown,
+  options?: FetchOptions,
+): Promise<{ result: MeshIngestResult; rttMs: number }> {
+  const { response, rttMs } = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: clientAccept(),
+      },
+      body: JSON.stringify(body),
+    },
+    { timeoutMs: 12_000, ...options },
+  );
+
+  const text = await response.text().catch(() => '');
+  let parsed: MeshIngestResult | null = null;
+  try {
+    parsed = JSON.parse(text) as MeshIngestResult;
+  } catch {
+    parsed = null;
+  }
+
+  if (!response.ok) {
+    const detail = parsed?.errors?.join('; ') || text || `HTTP ${response.status}`;
+    throw new Error(detail);
+  }
+  if (!parsed) {
+    throw new Error(`Malformed JSON response from ${url}`);
+  }
+  return { result: parsed, rttMs };
+}
+
 /**
- * Broadcasts locally signed post-quantum `SignedEvent`s (`v = 2`, `origin = "native"`)
- * directly to `POST /fed/v1/events`. Works on any healthy node without legacy bridges.
+ * Hands locally signed `SignedEvent`s (`v = 2`, `origin = "native"`: submissions and votes) to a
+ * node: `POST /mesh/v1/events`. Any node of the network takes them and passes them on.
  */
-export async function postFedEvents(
+export function postMeshEvents(
   baseUrl: string,
   events: readonly SignedEventV2[],
   options?: FetchOptions,
-): Promise<{ result: FedIngestResult; rttMs: number }> {
-  const { response, rttMs } = await fetchWithTimeout(
-    `${baseUrl}/fed/v1/events`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({ events }),
-    },
-    { timeoutMs: 12_000, ...options },
-  );
-
-  const text = await response.text().catch(() => '');
-  let parsed: FedIngestResult | null = null;
-  try {
-    parsed = JSON.parse(text) as FedIngestResult;
-  } catch {
-    parsed = null;
-  }
-
-  if (!response.ok) {
-    const detail = parsed?.errors?.join('; ') || text || `HTTP ${response.status}`;
-    throw new Error(detail);
-  }
-  if (!parsed) {
-    throw new Error('Malformed JSON response from /fed/v1/events');
-  }
-  return { result: parsed, rttMs };
+): Promise<{ result: MeshIngestResult; rttMs: number }> {
+  return postSigned(`${baseUrl}/mesh/v1/events`, { events }, options);
 }
 
-/**
- * Broadcasts a locally self-signed `SignedDisplayProfile` (`v = 1`, `subject_kind = "pubkey"`)
- * directly to `POST /fed/v1/profiles`.
- */
-export async function postFedProfiles(
+/** Hands a locally signed display name (`SignedDisplayProfile`) to a node: `POST /mesh/v1/profiles`. */
+export function postMeshProfiles(
   baseUrl: string,
   profiles: readonly SignedDisplayProfileV1[],
   options?: FetchOptions,
-): Promise<{ result: FedIngestResult; rttMs: number }> {
-  const { response, rttMs } = await fetchWithTimeout(
-    `${baseUrl}/fed/v1/profiles`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({ profiles }),
-    },
-    { timeoutMs: 12_000, ...options },
-  );
-
-  const text = await response.text().catch(() => '');
-  let parsed: FedIngestResult | null = null;
-  try {
-    parsed = JSON.parse(text) as FedIngestResult;
-  } catch {
-    parsed = null;
-  }
-
-  if (!response.ok) {
-    const detail = parsed?.errors?.join('; ') || text || `HTTP ${response.status}`;
-    throw new Error(detail);
-  }
-  if (!parsed) {
-    throw new Error('Malformed JSON response from /fed/v1/profiles');
-  }
-  return { result: parsed, rttMs };
+): Promise<{ result: MeshIngestResult; rttMs: number }> {
+  return postSigned(`${baseUrl}/mesh/v1/profiles`, { profiles }, options);
 }
 
-/** Anonymously reports that a segment was skipped (`POST /api/viewedVideoSponsorTime`). */
-export async function reportViewedSegment(
+/**
+ * What the anchor nodes announce at the moment (`GET /mesh/v1/announcements`). The same for
+ * everybody and served by the edge cache. The answer is not checked here: `parseAnnouncements`
+ * (`core/announcements.ts`) decides what of it may be shown.
+ */
+export function fetchAnnouncements(
+  baseUrl: string,
+  options?: FetchOptions,
+): Promise<{ data: unknown; rttMs: number }> {
+  return fetchJson<unknown>(`${baseUrl}/mesh/v1/announcements`, options);
+}
+
+/**
+ * Hands a locally signed statement (introduction, picture, switching the key off) to a node:
+ * `POST /mesh/v1/statements`.
+ */
+export function postMeshStatements(
+  baseUrl: string,
+  statements: readonly SignedStatementV1[],
+  options?: FetchOptions,
+): Promise<{ result: MeshIngestResult; rttMs: number }> {
+  return postSigned(`${baseUrl}/mesh/v1/statements`, { statements }, options);
+}
+
+/**
+ * Tells a node that a segment was skipped (`POST /mesh/v1/views`), for the network's count of time
+ * saved. Only the segment's ID is sent, in the address, without a body, so the browser needs no
+ * second request to ask for permission first.
+ */
+export async function reportSkippedSegment(
   baseUrl: string,
   uuid: string,
-  options?: FetchOptions,
+  options?: FetchOptions & { withoutOrigin?: boolean },
 ): Promise<void> {
-  const search = new URLSearchParams({ UUID: uuid });
+  const search = new URLSearchParams({ uuid });
   await fetchWithTimeout(
-    `${baseUrl}/api/viewedVideoSponsorTime?${search.toString()}`,
-    { method: 'POST' },
+    `${baseUrl}/mesh/v1/views?${search.toString()}`,
+    {
+      method: 'POST',
+      headers: { Accept: clientAccept() },
+      // Firefox: sent this way the request names no origin at all, instead of the address that is
+      // the installation's own (the answer is not needed). Only works with the permission for the
+      // node's site, which is the only case in which Firefox uses a node.
+      ...(options?.withoutOrigin ? { mode: 'no-cors' as const } : {}),
+    },
     { timeoutMs: 5_000, ...options },
   );
 }
 
-/** Queries public contribution statistics using the public 64-hex `key_id` (zero secrets sent). */
+/** What `GET /mesh/v1/users/{key_id}` answers. */
+interface MeshUserStats {
+  key_id: string;
+  display_name?: string;
+  segment_count?: number;
+  ignored_segment_count?: number;
+  view_count?: number;
+  ignored_view_count?: number;
+  minutes_saved?: number;
+  reputation?: number;
+  trusted?: boolean;
+  banned?: boolean;
+  last_segment_id?: string | null;
+  bio?: string;
+  avatar?: AvatarBody | null;
+  hidden_by?: string[];
+  deactivated?: boolean;
+}
+
+/**
+ * Public statistics of a key (`GET /mesh/v1/users/{key_id}`): only the public key ID is sent.
+ * `userName` is empty if the key has not published a name (a node then answers with the ID itself).
+ */
 export async function fetchUserInfoByKeyId(
   baseUrl: string,
   keyId: string,
   options?: FetchOptions,
 ): Promise<UserInfoResponse> {
-  const search = new URLSearchParams({ publicUserID: keyId });
-  const { data } = await fetchJson<UserInfoResponse>(
-    `${baseUrl}/api/userInfo?${search.toString()}`,
+  const { data } = await fetchJson<MeshUserStats>(
+    `${baseUrl}/mesh/v1/users/${encodeURIComponent(keyId)}`,
     options,
   );
-  return data;
+  const name = (data.display_name ?? '').trim();
+  return {
+    userID: data.key_id ?? keyId,
+    userName: name === keyId ? '' : name,
+    minutesSaved: data.minutes_saved ?? 0,
+    segmentCount: data.segment_count ?? 0,
+    ignoredSegmentCount: data.ignored_segment_count ?? 0,
+    viewCount: data.view_count ?? 0,
+    ignoredViewCount: data.ignored_view_count ?? 0,
+    reputation: data.reputation ?? 0,
+    vip: data.trusted === true,
+    lastSegmentID: data.last_segment_id ?? null,
+    bio: data.bio ?? '',
+    avatar: data.avatar ?? null,
+    hiddenBy: data.hidden_by ?? [],
+    deactivated: data.deactivated === true,
+  };
 }
 
 /**
- * Looks up the latest on-chain `SignedDisplayProfile` revision for a native `key_id`
- * so imported identities can safely bump `rev` without colliding with prior updates.
+ * A node's fingerprints of its data (`GET /fed/v1/info`), to compare nodes with each other. This is
+ * the interface nodes use among themselves; it is only read when the user asks for the comparison.
  */
-export async function fetchRemoteProfileState(
+export async function fetchNodeRoots(
   baseUrl: string,
-  keyId: string,
   options?: FetchOptions,
-): Promise<{ displayName: string | null; maxRev: number }> {
-  let sinceSeq = 0;
-  let maxRev = 0;
-  let displayName: string | null = null;
-
-  for (let page = 0; page < 5; page += 1) {
-    const { data } = await fetchJson<{
-      profiles?: Array<{
-        subject_kind?: string;
-        subject_id?: string;
-        display_name?: string;
-        rev?: number;
-      }>;
-      last_seq?: number;
-      has_more?: boolean;
-    }>(`${baseUrl}/fed/v1/profiles?since_seq=${sinceSeq}&limit=500`, options);
-
-    for (const p of data.profiles ?? []) {
-      if (p.subject_kind === 'pubkey' && p.subject_id === keyId && typeof p.rev === 'number') {
-        if (p.rev > maxRev) {
-          maxRev = p.rev;
-          displayName = p.display_name ?? null;
-        }
-      }
-    }
-    if (!data.has_more || !data.last_seq || data.last_seq <= sinceSeq) {
-      break;
-    }
-    sinceSeq = data.last_seq;
-  }
-
-  return { displayName, maxRev };
+): Promise<{ data: NodeRootSample; rttMs: number }> {
+  return fetchJson<NodeRootSample>(`${baseUrl}/fed/v1/info`, options);
 }
