@@ -1,0 +1,150 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Dry-run label (artifacts uploaded, GitHub Release created only on tag pushes)"
+        required: false
+        default: "dev-snapshot"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: Verify & Package MV3 Archives
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Verify tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(node -p 'require("./package.json").version')"
+          if [[ "${TAG_VER}" != "${PKG_VER}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${PKG_VER}"
+            exit 1
+          fi
+          echo "Verified tag ${GITHUB_REF_NAME} matches package.json (${PKG_VER})"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & run test suite
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build and zip Chrome & Firefox packages
+        run: |
+          npm run zip
+          npm run zip:firefox
+
+      - name: Enforce manifest & archive hygiene invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_VER="$(node -p 'require("./package.json").version')"
+          node -e '
+            const fs = require("fs");
+            const chrome = JSON.parse(fs.readFileSync("dist/chrome-mv3/manifest.json", "utf8"));
+            const firefox = JSON.parse(fs.readFileSync("dist/firefox-mv3/manifest.json", "utf8"));
+            if (JSON.stringify(chrome.permissions) !== JSON.stringify(["storage"])) {
+              throw new Error("Unexpected Chrome permissions: " + JSON.stringify(chrome.permissions));
+            }
+            if (JSON.stringify(firefox.permissions) !== JSON.stringify(["storage"])) {
+              throw new Error("Unexpected Firefox permissions: " + JSON.stringify(firefox.permissions));
+            }
+          '
+          for f in \
+            "dist/bsb-mesh-extension-${PKG_VER}-chrome.zip" \
+            "dist/bsb-mesh-extension-${PKG_VER}-firefox.zip" \
+            "dist/bsb-mesh-extension-${PKG_VER}-sources.zip"; do
+            test -f "${f}"
+          done
+          if unzip -l "dist/bsb-mesh-extension-${PKG_VER}-sources.zip" | grep -qE '(LOCAL_|store-assets/)'; then
+            echo "::error::Unexpected local or store-asset file found inside sources archive"
+            exit 1
+          fi
+          ls -lh dist/bsb-mesh-extension-"${PKG_VER}"-*.zip
+
+      - name: Upload release archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bsb-mesh-extension-packages
+          path: dist/bsb-mesh-extension-*.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-and-verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download packaged archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bsb-mesh-extension-packages
+          path: dist
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          sha256sum bsb-mesh-extension-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "dist/bsb-mesh-extension-*.zip"
+
+      - name: Prepare optional mirror download notes
+        shell: bash
+        env:
+          MIRROR_BASE: ${{ vars.RELEASE_MIRROR_BASE_URL }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          {
+            echo "### Artifacts"
+            echo "- **Chrome / Edge / Chromium MV3**: \`bsb-mesh-extension-${VER}-chrome.zip\`"
+            echo "- **Firefox MV3 (140+)**: \`bsb-mesh-extension-${VER}-firefox.zip\`"
+            echo "- **Firefox Review Source Archive**: \`bsb-mesh-extension-${VER}-sources.zip\`"
+            echo "- **Checksums**: \`SHA256SUMS.txt\`"
+            if [[ -n "${MIRROR_BASE}" ]]; then
+              BASE="${MIRROR_BASE%/}"
+              echo ""
+              echo "### Mirror Downloads / 国内加速直链"
+              echo "- [Chrome / Edge MV3 (\`bsb-mesh-extension-${VER}-chrome.zip\`)](${BASE}/${TAG}/bsb-mesh-extension-${VER}-chrome.zip)"
+              echo "- [Firefox MV3 (\`bsb-mesh-extension-${VER}-firefox.zip\`)](${BASE}/${TAG}/bsb-mesh-extension-${VER}-firefox.zip)"
+              echo "- [SHA256SUMS.txt](${BASE}/${TAG}/SHA256SUMS.txt)"
+            fi
+          } > release-body.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          body_path: release-body.md
+          generate_release_notes: true
+          files: |
+            dist/bsb-mesh-extension-*.zip
+            dist/SHA256SUMS.txt
