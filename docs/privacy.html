@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — BSB-Mesh Browser Extension</title>
+  <meta name="description" content="Privacy Policy for the BSB-Mesh browser extension (Chrome, Edge, Firefox).">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --card: #f6f8fa;
+      --fg: #1f2328;
+      --muted: #59636e;
+      --border: #d0d7de;
+      --accent: #2563eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --card: #161b22;
+        --fg: #e6edf3;
+        --muted: #8b949e;
+        --border: #30363d;
+        --accent: #58a6ff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.7;
+    }
+    main {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      margin-bottom: 28px;
+    }
+    h1 { margin: 0 0 8px; font-size: 1.8rem; }
+    .meta { color: var(--muted); font-size: 0.92rem; }
+    .meta a, a { color: var(--accent); text-decoration: none; }
+    .meta a:hover, a:hover { text-decoration: underline; }
+    .nav { margin-top: 12px; display: flex; gap: 16px; font-size: 0.92rem; }
+    h2 { margin: 28px 0 10px; font-size: 1.25rem; }
+    h3 { margin: 20px 0 8px; font-size: 1.05rem; }
+    ul { padding-left: 22px; }
+    li { margin: 6px 0; }
+    code {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 1px 5px;
+      font-size: 0.88em;
+    }
+    .callout {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin: 18px 0;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 40px 0;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Privacy Policy — BSB-Mesh Browser Extension</h1>
+      <div class="meta">
+        Publisher: <strong>MUMU-DADA</strong> · Contact: <a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a> ·
+        Source: <a href="https://github.com/MUMU-DADA/bsb-mesh-extension">GitHub (BSD 3-Clause)</a>
+      </div>
+      <div class="nav">
+        <a href="#en">English</a>
+        <a href="#zh">中文版本</a>
+        <a href="./">Project Home</a>
+      </div>
+    </header>
+
+    <section id="en">
+      <div class="callout">
+        <strong>Summary:</strong> BSB-Mesh is a free, open-source, decentralized video segment skipper. We do not collect personal information, run analytics or ads, track your browsing history, or sell user data. Your cryptographic signing key stays strictly on your device.
+      </div>
+
+      <h2>1. Data Handled by the Extension</h2>
+      <p>To fulfill its single purpose of skipping and crowd-sourcing video segments on supported video sites, BSB-Mesh handles only minimal technical data:</p>
+      <ul>
+        <li><strong>Privacy-Preserving Video Prefix Lookups:</strong> On supported video pages (<code>bilibili.com</code>, <code>youtube.com</code>, <code>youtube-nocookie.com</code>), the extension reads the video ID locally, computes its SHA-256 hash in your browser, and sends only a short hash prefix (4–5 hex characters) over HTTPS to your selected <code>bsb-mesh</code> node(s) to retrieve public segment lists. Exact video ID matching happens locally on your device. For multi-part Bilibili videos, the extension may query Bilibili's public <code>api.bilibili.com/x/player/pagelist</code> endpoint solely to resolve the local part <code>cid</code>.</li>
+        <li><strong>Optional Anonymous Skip Pings:</strong> When a segment is skipped, the extension may transmit only the segment UUID to increment public community time-saved counters. No user identity, cookies, or browsing history are sent.</li>
+        <li><strong>Voluntary Public Contributions:</strong> Only when you actively submit a segment, vote on a segment, or publish a display name/profile statement, the extension signs that public record locally with your Suite-1 (<code>Ed25519 + ML-DSA-44</code>) keypair and sends the signed record (public key ID, video ID, segment timestamps/category, proof-of-work nonce, and signature) over HTTPS to the decentralized <code>bsb-mesh</code> network.</li>
+        <li><strong>Local Storage (<code>chrome.storage</code>):</strong> Preferences, channel whitelist, unsent drafts, node discovery cache, and your locally generated 32-byte private signing seed are stored strictly locally in your browser. <strong>Your private key never leaves your device</strong> unless you explicitly export it.</li>
+      </ul>
+
+      <h2>2. Permissions Justification</h2>
+      <ul>
+        <li><code>storage</code>: Store extension settings, whitelist, drafts, node cache, and local signing keys on your device.</li>
+        <li><code>alarms</code>: Periodically refresh decentralized node health and discovery status in the background.</li>
+        <li><strong>Video Site Content Scripts</strong> (<code>*://*.bilibili.com/*</code>, <code>*://*.youtube.com/*</code>, <code>*://*.youtube-nocookie.com/*</code>): Overlay segment markers on the video progress bar, perform accurate skipping/muting, and render optional submission/voting controls.</li>
+      </ul>
+
+      <h2>3. Data Sharing, Sale &amp; Chrome Web Store Limited Use</h2>
+      <ul>
+        <li>We <strong>never</strong> sell, rent, or transfer user data to third parties or data brokers.</li>
+        <li>We <strong>never</strong> use user data for targeted advertising, cross-site tracking, profiling, creditworthiness, or lending.</li>
+        <li>Network traffic goes solely to your chosen decentralized <code>bsb-mesh</code> node(s) and the supported video site itself.</li>
+        <li>The use of information received from browser APIs strictly adheres to the <strong>Chrome Web Store User Data Policy</strong>, including the <strong>Limited Use</strong> requirements.</li>
+      </ul>
+
+      <h2>4. Your Control &amp; Contact</h2>
+      <p>You may inspect, export, reset, or delete all local data at any time in the extension Options page, switch to a self-hosted <code>bsb-mesh</code> node, or uninstall the extension to remove local storage immediately. For privacy inquiries, email <a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a> or open an issue on <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/issues">GitHub</a>.</p>
+    </section>
+
+    <hr>
+
+    <section id="zh" lang="zh-CN">
+      <h2>中文隐私政策</h2>
+      <div class="callout">
+        <strong>摘要：</strong>BSB-Mesh 是一款免费、开源的去中心化视频片段空降助手。我们不收集个人身份信息，不接入广告或第三方埋点统计，不追踪浏览历史，也绝不出售用户数据；您的本地抗量子签名私钥始终仅保存在本机浏览器内。
+      </div>
+
+      <h3>1. 扩展处理的数据</h3>
+      <ul>
+        <li><strong>隐私保护的视频前缀查询：</strong>仅在支持的视频网站（<code>bilibili.com</code>、<code>youtube.com</code>、<code>youtube-nocookie.com</code>）本地读取视频 ID 并计算 SHA-256 哈希，仅通过 HTTPS 向所选 <code>bsb-mesh</code> 节点发送短哈希前缀（4–5 位十六进制）获取公开片段列表，完整视频 ID 在浏览器本地比对；B 站多 P 视频可能查询公开接口 <code>api.bilibili.com/x/player/pagelist</code> 以解析分 P <code>cid</code>。</li>
+        <li><strong>可选匿名跳过上报：</strong>触发空降跳过时仅上报片段 UUID 用于社区省时统计，不附带个人账号、Cookie 或浏览记录。</li>
+        <li><strong>用户主动发布的公开贡献：</strong>仅当您主动投稿片段、投票或设置公开昵称/简介/头像时，扩展在本地使用 Suite-1（<code>Ed25519 + ML-DSA-44</code>）私钥签名，并通过 HTTPS 向去中心化网络提交该公开签名记录。</li>
+        <li><strong>本地浏览器存储（<code>chrome.storage</code>）：</strong>偏好设置、白名单、未提交草稿、节点缓存及 32 字节本地私钥种子均仅保存在本机，除非您自行导出，私钥绝不会离开您的设备。</li>
+      </ul>
+
+      <h3>2. 权限说明</h3>
+      <ul>
+        <li><code>storage</code>：在本地保存扩展配置、白名单、草稿、节点列表与本地签名密钥。</li>
+        <li><code>alarms</code>：定时在后台刷新去中心化节点健康状态与可用地址列表。</li>
+        <li><strong>视频站点脚本权限</strong>（<code>bilibili.com</code>、<code>youtube.com</code>、<code>youtube-nocookie.com</code>）：在播放器进度条上叠加片段标识、执行精准跳过/静音并提供标注和投票控件。</li>
+      </ul>
+
+      <h3>3. 数据共享与合规承诺</h3>
+      <p>本扩展绝不出售、出租用户数据，绝不用于广告投放、用户画像或信用评估，严格遵守 <strong>Chrome Web Store 用户数据政策（含 Limited Use 条款）</strong>。您可随时在扩展设置页导出、重置或清空本地数据，或切换至自建节点。</p>
+      <p>隐私相关联系：<a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a> · 开源仓库：<a href="https://github.com/MUMU-DADA/bsb-mesh-extension">GitHub</a></p>
+    </section>
+  </main>
+</body>
+</html>
