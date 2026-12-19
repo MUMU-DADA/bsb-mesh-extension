@@ -85,3 +85,36 @@ describe('which video a link in a list leads to', () => {
     expect(id('/@somebody')).toBeNull();
   });
 });
+
+describe('the short word for a category in a text-only list', () => {
+  it('exists in both languages for every category that can label a whole video, and is short', async () => {
+    const { getCategoryShort } = await import('../src/i18n');
+    const { CATEGORY_METAS } = await import('../src/core/categories');
+    const whole = ['sponsor', 'selfpromo', ...CATEGORY_METAS.filter((c) => c.group === 'full_label').map((c) => c.id)];
+    for (const category of new Set(whole)) {
+      const zh = getCategoryShort('zh-CN', category as never);
+      const en = getCategoryShort('en', category as never);
+      expect(zh, `${category} zh`).toBeTruthy();
+      expect(en, `${category} en`).toBeTruthy();
+      // Two characters of Chinese, a short word of English: what fits in a line next to a title.
+      expect([...zh!].length).toBeLessThanOrEqual(2);
+      expect(en!.length).toBeLessThanOrEqual(5);
+    }
+    // A category that only marks a part of a video has none: the dot alone is shown.
+    expect(getCategoryShort('zh-CN', 'intro')).toBeNull();
+  });
+
+  it('writes less on a cover the narrower it is', async () => {
+    const { coverBadgeSize } = await import('../src/ui/cover-badge');
+    // Next to a video on YouTube (168 wide) and on Bilibili (141): the name, as before.
+    expect(coverBadgeSize(168, true)).toBe('small');
+    expect(coverBadgeSize(141, true)).toBe('small');
+    expect(coverBadgeSize(320, true)).toBe('full');
+    // A line of YouTube's playlist panel (100 wide, the length of the video sits in its corner).
+    expect(coverBadgeSize(100, true)).toBe('short');
+    expect(coverBadgeSize(129, true)).toBe('short');
+    // No short word for the category: the name stays, cut off if need be.
+    expect(coverBadgeSize(100, false)).toBe('small');
+    expect(coverBadgeSize(95, true)).toBe('dot');
+  });
+});

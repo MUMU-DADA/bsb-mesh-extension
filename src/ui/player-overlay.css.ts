@@ -71,13 +71,15 @@ export const PLAYER_OVERLAY_CSS = `
   font-variant-numeric: tabular-nums;
 }
 
+/* No backdrop-filter here: blurring over a <video> demotes it out of the browser's hardware video
+ * overlay (CoreAnimation / DirectComposition), causing a visible color/gamma shift whenever a
+ * panel or toast appears. '--card' is already 94% opaque, so a solid translucent fill looks the
+ * same without disturbing video color management. */
 .glass {
   pointer-events: auto;
   background: var(--card);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
 }
 
 /* ---------- buttons ---------- */

@@ -420,7 +420,11 @@ export interface MessageCatalog {
     submitFailed: string;
     nothingToSubmit: string;
   };
-  categories: Record<string, { name: string; desc: string }>;
+  /**
+   * `short`: a word of a few letters for where the name does not fit (a line of a text-only
+   * list). Only the categories that can label a whole video have one.
+   */
+  categories: Record<string, { name: string; desc: string; short?: string }>;
   behaviors: Record<CategoryBehavior, string>;
   actions: Record<ActionType, string>;
   validationErrors: Record<string, string>;

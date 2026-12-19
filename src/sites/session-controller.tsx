@@ -34,9 +34,9 @@ import {
 } from '../ui/player-controls';
 import {
   clearWholeVideoNote,
+  hasWholeVideoNote,
   playerFillsWindow,
   showWholeVideoNote,
-  WHOLE_NOTE_HOST_ID,
 } from '../ui/whole-video-note';
 import { PLAYER_OVERLAY_CSS } from '../ui/player-overlay.css';
 import {
@@ -52,6 +52,7 @@ import {
   renderProgressBarOverlay,
   syncNetDurationBadge,
 } from '../ui/progress-overlay';
+import { removeIfMine } from '../ui/own';
 import { mountShadowHost } from '../ui/shadow-host';
 import type {
   ChannelInfo,
@@ -61,7 +62,7 @@ import type {
   VideoFrameCallbackMetadataLike,
 } from './adapter';
 
-const OVERLAY_HOST_ID = 'bsb-mesh-overlay-host';
+export const OVERLAY_HOST_ID = 'bsb-mesh-overlay-host';
 /**
  * How long the label for the whole video waits for a site that is not ready for it, before it is
  * shown in the picture after all.
@@ -600,7 +601,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
     if (nextContainer !== playerContainer || !shadowMount?.isConnected) {
       if (playerContainer && playerContainer !== nextContainer) {
-        playerContainer.querySelector(`#${OVERLAY_HOST_ID}`)?.remove();
+        removeIfMine(playerContainer.querySelector(`#${OVERLAY_HOST_ID}`));
       }
       playerContainer = nextContainer;
       const pos = window.getComputedStyle(playerContainer).position;
@@ -1387,7 +1388,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       const target = wholeLabelTarget().where;
       if (
         target !== wholeWhere ||
-        (target === 'outside' && !document.getElementById(WHOLE_NOTE_HOST_ID))
+        (target === 'outside' && !hasWholeVideoNote(document))
       ) {
         needsOverlayRender = true;
       }
@@ -1618,7 +1619,12 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     } catch {
       // See above.
     }
-    browser.runtime.onMessage.removeListener(onRuntimeMessage);
+    try {
+      browser.runtime.onMessage.removeListener(onRuntimeMessage);
+    } catch {
+      // The extension is gone (that is why this copy leaves): nothing to take back there, and
+      // what follows, taking our nodes out of the page, must still happen.
+    }
     if (videoEl) {
       stopVideoFrameLoop(videoEl);
       videoEl.removeEventListener('seeked', onVideoSeeked);
@@ -1637,6 +1643,6 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     clearNetDurationBadge(durationDisplayEl);
     clearPlayerControlButtons(controlsBar);
     clearWholeVideoNote(document);
-    playerContainer?.querySelector(`#${OVERLAY_HOST_ID}`)?.remove();
+    removeIfMine(playerContainer?.querySelector(`#${OVERLAY_HOST_ID}`));
   };
 }

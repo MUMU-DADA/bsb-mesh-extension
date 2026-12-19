@@ -57,6 +57,16 @@ export interface NotePlace {
   as: 'item' | 'row';
 }
 
+/** One line of a text-only list of videos. */
+export interface ListRow {
+  /** The line itself: what is watched for coming into view. */
+  el: HTMLElement;
+  videoId: string;
+  /** The mark is put into `into`, in front of `before` (at the end when `before` is `null`). */
+  into: HTMLElement;
+  before: Element | null;
+}
+
 export interface SiteAdapter {
   /** Canonical service name matching bsb-mesh `src/sites.rs` (e.g. "Bilibili", "YouTube"). */
   readonly service: ServiceName;
@@ -118,6 +128,11 @@ export interface SiteAdapter {
   videoIdOfLink?(url: URL): string | null;
   /** The corner of a cover the site leaves free for a mark; the top left one unless said. */
   readonly coverCorner?: 'top-left' | 'bottom-left';
+  /**
+   * Lists of videos without covers (the lines of a collection next to the player): each line,
+   * the video it stands for, and where a short mark goes in it.
+   */
+  findListRows?(doc: Document): ListRow[];
 
   /**
    * May a node be added inside `where` now? `false` while the site still has to take over the

@@ -1,6 +1,7 @@
 /**
  * Marks on the covers in lists of videos (home page, search, a creator's page, the recommendations
- * next to a video): "this whole video is an advertisement", before the video is opened.
+ * next to a video): "this whole video is an advertisement", before the video is opened. Lists
+ * without covers (the lines of a collection next to the player) get a short mark in each line.
  *
  * How it stays light and out of the site's way:
  * - Only covers that are on the screen (or about to be) are asked about, a screenful in one
@@ -14,7 +15,7 @@
 import { getCategoryColor } from '../core/categories';
 import { MAX_LABEL_IDS_PER_ASK } from '../core/cover-labels';
 import type { SegmentCategory } from '../core/types';
-import { getCategoryLabel, getMessages } from '../i18n';
+import { getCategoryLabel, getCategoryShort, getMessages } from '../i18n';
 import { answerWith, ask } from '../messaging/channel';
 import type { TabContentRequest, VideoLabelsResponse } from '../messaging/protocol';
 import {
@@ -24,7 +25,9 @@ import {
   type ExtensionSettings,
 } from '../storage/schema';
 import { COVER_BADGE_TAG, createCoverBadge, updateCoverBadge } from '../ui/cover-badge';
-import type { SiteAdapter } from './adapter';
+import { createListMark, LIST_MARK_TAG, updateListMark } from '../ui/list-mark';
+import { isMine, mineOrGone } from '../ui/own';
+import type { ListRow, SiteAdapter } from './adapter';
 
 /** How often the page is looked through for covers that are new or stand for another video now. */
 const SCAN_EVERY_MS = 700;
@@ -79,8 +82,9 @@ export function coverBoxOf(
 export function startCoverLabels(adapter: SiteAdapter): () => void {
   const selector = adapter.coverLinkSelector;
   const idOfLink = adapter.videoIdOfLink?.bind(adapter);
+  const findRows = adapter.findListRows?.bind(adapter);
   // Lists live in the page itself, not in the frames inside it (players, advertisements).
-  if (!selector || !idOfLink || window.top !== window) {
+  if (((!selector || !idOfLink) && !findRows) || window.top !== window) {
     return () => undefined;
   }
 
@@ -88,6 +92,8 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
   let ready = false;
   let disposed = false;
   const tracked = new Map<HTMLAnchorElement, Tracked>();
+  /** The lines of text-only lists, each with the video it stands for and its mark. */
+  const rows = new Map<HTMLElement, { videoId: string; mark: HTMLElement | null }>();
   /** What is known about a video: its label, or `null` for "has none". */
   const known = new Map<string, SegmentCategory | null>();
   const knownAt = new Map<string, number>();
@@ -120,6 +126,7 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
     const name = getCategoryLabel(settings.locale, category);
     const look = (width: number) => ({
       text: name,
+      short: getCategoryShort(settings.locale, category),
       title: getMessages(settings.locale).player.wholeVideo(name),
       color: getCategoryColor(category, settings.categoryColors),
       coverWidth: width,
@@ -139,8 +146,9 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
     if (entry.putBack > MAX_PUT_BACK) return;
     const found = coverBoxOf(link);
     if (!found) return;
-    // (A cover that is drawn twice, as two links to the same video in one box, gets one mark.)
-    if (found.box.querySelector(`:scope > ${COVER_BADGE_TAG}`)) return;
+    // (A cover that is drawn twice, as two links to the same video in one box, gets one mark;
+    // a mark that an earlier copy of the script left there is taken out: `ui/own.ts`.)
+    if (mineOrGone(found.box.querySelector(`:scope > ${COVER_BADGE_TAG}`))) return;
     if (found.needsRelative) found.box.style.position = 'relative';
     const badge = createCoverBadge(document, look(found.box.clientWidth));
     found.box.appendChild(badge);
@@ -149,8 +157,43 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
     entry.madeRelative = found.needsRelative;
   };
 
+  /** The short mark in a line of a text-only list: put in, brought up to date, or taken out. */
+  const placeInRow = (row: ListRow, entry: { videoId: string; mark: HTMLElement | null }) => {
+    const category = known.get(entry.videoId);
+    if (!category || !active()) {
+      entry.mark?.remove();
+      entry.mark = null;
+      return;
+    }
+    if (adapter.pageCanBeTouched && !adapter.pageCanBeTouched(document, row.el)) return;
+    const name = getCategoryLabel(settings.locale, category);
+    const look = {
+      short: getCategoryShort(settings.locale, category),
+      title: getMessages(settings.locale).player.wholeVideo(name),
+      color: getCategoryColor(category, settings.categoryColors),
+    };
+    if (entry.mark?.isConnected && entry.mark.parentElement === row.into) {
+      updateListMark(entry.mark, look);
+      return;
+    }
+    entry.mark?.remove();
+    // (None that an earlier copy of the script left in the line: `ui/own.ts`.)
+    for (const old of row.into.querySelectorAll(`:scope > ${LIST_MARK_TAG}`)) {
+      if (!isMine(old)) old.remove();
+    }
+    const mark = createListMark(document, look);
+    row.into.insertBefore(mark, row.before && row.before.parentElement === row.into ? row.before : null);
+    entry.mark = mark;
+  };
+
   const placeAll = () => {
     for (const [link, entry] of tracked) place(link, entry);
+    if (findRows && rows.size > 0) {
+      for (const row of findRows(document)) {
+        const entry = rows.get(row.el);
+        if (entry && entry.videoId === row.videoId) placeInRow(row, entry);
+      }
+    }
   };
 
   const flush = async () => {
@@ -199,14 +242,16 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
     askTimer ??= window.setTimeout(() => void flush(), ASK_AFTER_MS);
   };
 
-  const inView = new Set<HTMLAnchorElement>();
+  const inView = new Set<Element>();
   const watcher = new IntersectionObserver(
     (entries) => {
       for (const seen of entries) {
-        const link = seen.target as HTMLAnchorElement;
-        if (seen.isIntersecting) inView.add(link);
-        else inView.delete(link);
-        const id = seen.isIntersecting ? tracked.get(link)?.videoId : null;
+        const el = seen.target;
+        if (seen.isIntersecting) inView.add(el);
+        else inView.delete(el);
+        const id = seen.isIntersecting
+          ? (tracked.get(el as HTMLAnchorElement)?.videoId ?? rows.get(el as HTMLElement)?.videoId)
+          : null;
         if (id && active()) want(id);
       }
     },
@@ -214,8 +259,36 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
     { rootMargin: '160px 0px' },
   );
 
+  const scanRows = () => {
+    if (!findRows) return;
+    const found = findRows(document);
+    const here = new Set<HTMLElement>();
+    for (const row of found) {
+      here.add(row.el);
+      let entry = rows.get(row.el);
+      if (!entry || entry.videoId !== row.videoId) {
+        // New, or a line the site uses again for another video.
+        entry?.mark?.remove();
+        if (!entry) watcher.observe(row.el);
+        entry = { videoId: row.videoId, mark: null };
+        rows.set(row.el, entry);
+      }
+      if (inView.has(row.el)) want(row.videoId);
+      if (known.get(row.videoId) || entry.mark) placeInRow(row, entry);
+    }
+    for (const [el, entry] of rows) {
+      if (here.has(el) && el.isConnected) continue;
+      entry.mark?.remove();
+      watcher.unobserve(el);
+      inView.delete(el);
+      rows.delete(el);
+    }
+  };
+
   const scan = () => {
     if (disposed || !active() || document.hidden) return;
+    scanRows();
+    if (!selector || !idOfLink) return;
     for (const link of document.querySelectorAll<HTMLAnchorElement>(selector)) {
       let entry = tracked.get(link);
       const href = link.href;
@@ -248,6 +321,10 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
 
   const clearAll = () => {
     for (const entry of tracked.values()) takeAway(entry);
+    for (const entry of rows.values()) {
+      entry.mark?.remove();
+      entry.mark = null;
+    }
   };
 
   const applySettings = (raw: Partial<ExtensionSettings> | undefined) => {
@@ -267,8 +344,8 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
       knownAt.clear();
       failedAt.clear();
     }
-    for (const link of inView) {
-      const id = tracked.get(link)?.videoId;
+    for (const el of inView) {
+      const id = tracked.get(el as HTMLAnchorElement)?.videoId ?? rows.get(el as HTMLElement)?.videoId;
       if (id) want(id);
     }
     scan();
@@ -317,7 +394,11 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
     window.clearInterval(scanTimer);
     if (askTimer !== null) window.clearTimeout(askTimer);
     watcher.disconnect();
-    browser.runtime.onMessage.removeListener(onRuntimeMessage);
+    try {
+      browser.runtime.onMessage.removeListener(onRuntimeMessage);
+    } catch {
+      // The extension is gone: nothing to take back there (the marks still have to go).
+    }
     try {
       browser.storage.onChanged.removeListener(onStorageChanged);
     } catch {
@@ -325,5 +406,6 @@ export function startCoverLabels(adapter: SiteAdapter): () => void {
     }
     clearAll();
     tracked.clear();
+    rows.clear();
   };
 }

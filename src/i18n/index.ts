@@ -62,6 +62,14 @@ export function getCategoryLabel(
   return getMessages(setting).categories[category]?.name ?? category;
 }
 
+/** The few letters that stand for a category where its name does not fit; `null`: it has none. */
+export function getCategoryShort(
+  setting: LocaleSetting | undefined,
+  category: SegmentCategory,
+): string | null {
+  return getMessages(setting).categories[category]?.short ?? null;
+}
+
 /** A length of time in words, as short as it can be said: "42 秒", "3 分 20 秒", "2 小时 14 分". */
 export function formatDuration(t: MessageCatalog, seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 1) return t.duration.seconds(0);

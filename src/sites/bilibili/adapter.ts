@@ -3,6 +3,7 @@ import type { MediaContext, SegmentCategory } from '../../core/types';
 import type {
   ChannelInfo,
   ControlBarMetrics,
+  ListRow,
   NotePlace,
   PlayableVideoElement,
   SiteAdapter,
@@ -362,6 +363,25 @@ export class BilibiliAdapter implements SiteAdapter {
   videoIdOfLink(url: URL): string | null {
     const id = this.extractMediaContext(url)?.videoId;
     return id && /^BV[0-9A-Za-z]{10}$/.test(id) ? id : null;
+  }
+
+  /**
+   * The list of a collection next to the player: lines of text, no covers, no links; each line
+   * names its video in `data-key`. (The parts of ONE video are listed the same way, with the
+   * part's number there: those are not other videos and get no mark.) The mark goes in front of
+   * the length, so titles stay aligned on the left and lengths on the right.
+   */
+  findListRows(doc: Document): ListRow[] {
+    const rows: ListRow[] = [];
+    for (const el of doc.querySelectorAll<HTMLElement>('.video-pod__list .video-pod__item[data-key]')) {
+      const videoId = el.getAttribute('data-key') ?? '';
+      if (!/^BV[0-9A-Za-z]{10}$/.test(videoId)) continue;
+      const line = el.querySelector<HTMLElement>('.simple-base-item');
+      if (!line) continue;
+      const stats = line.querySelector(':scope > .stats');
+      rows.push({ el, videoId, into: line, before: stats });
+    }
+    return rows;
   }
 
   /**

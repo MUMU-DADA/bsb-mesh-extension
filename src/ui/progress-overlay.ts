@@ -1,10 +1,11 @@
+import { isMine, mineOrGone, own, removeIfMine } from './own';
 import { formatTime, getCategoryColor } from '../core/categories';
 import type { DraftSegment, SegmentCategory, SkipSegment } from '../core/types';
 
 /** Marks our layer inside a progress bar. An attribute, not an ID: a player can have two bars. */
 const MARKS_ATTR = 'data-bsb-mesh-marks';
-const MARKS_SELECTOR = `[${MARKS_ATTR}]`;
-const NET_DURATION_ID = 'bsb-mesh-net-duration';
+export const MARKS_SELECTOR = `[${MARKS_ATTR}]`;
+export const NET_DURATION_ID = 'bsb-mesh-net-duration';
 
 /**
  * Draws the segments as coloured bands onto one of a player's progress bars (the full one, or the
@@ -23,7 +24,7 @@ export function renderProgressBarOverlay(
   customColors?: Readonly<Partial<Record<SegmentCategory, string>>>,
 ): void {
   if (!host) return;
-  let container = host.querySelector<HTMLDivElement>(MARKS_SELECTOR);
+  let container = mineOrGone(host.querySelector<HTMLDivElement>(MARKS_SELECTOR));
 
   if (!enabled || !Number.isFinite(duration) || duration <= 0) {
     container?.remove();
@@ -35,7 +36,7 @@ export function renderProgressBarOverlay(
     if (computedPos === 'static') {
       host.style.position = 'relative';
     }
-    container = document.createElement('div');
+    container = own(document.createElement('div'));
     container.setAttribute(MARKS_ATTR, '');
     container.style.cssText =
       'position:absolute;inset:0;pointer-events:none;z-index:38;overflow:visible;border-radius:inherit;';
@@ -111,12 +112,12 @@ export function renderProgressBarOverlay(
 }
 
 export function clearProgressBarOverlay(host: HTMLElement | null): void {
-  host?.querySelector(MARKS_SELECTOR)?.remove();
+  removeIfMine(host?.querySelector(MARKS_SELECTOR));
 }
 
 /** Is our layer still in this bar? Players rebuild their bars now and then. */
 export function hasProgressBarOverlay(host: HTMLElement | null): boolean {
-  return Boolean(host?.querySelector(MARKS_SELECTOR));
+  return isMine(host?.querySelector(MARKS_SELECTOR));
 }
 
 /**
@@ -132,7 +133,7 @@ export function syncNetDurationBadge(
 ): void {
   if (!durationEl || !durationEl.parentElement) return;
   const parent = durationEl.parentElement;
-  let badge = parent.querySelector<HTMLSpanElement>(`#${NET_DURATION_ID}`);
+  let badge = mineOrGone(parent.querySelector<HTMLSpanElement>(`#${NET_DURATION_ID}`));
 
   if (!enabled || autoSkippedSeconds < 1 || !Number.isFinite(netDuration)) {
     badge?.remove();
@@ -140,7 +141,7 @@ export function syncNetDurationBadge(
   }
 
   if (!badge) {
-    badge = document.createElement('span');
+    badge = own(document.createElement('span'));
     badge.id = NET_DURATION_ID;
     badge.style.cssText =
       'margin-left:4px;font-size:0.9em;opacity:0.85;color:#8be39b;font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap;';
@@ -153,9 +154,9 @@ export function syncNetDurationBadge(
 
 /** Is the net duration (still) shown next to this duration? */
 export function hasNetDurationBadge(durationEl: HTMLElement | null): boolean {
-  return Boolean(durationEl?.parentElement?.querySelector(`#${NET_DURATION_ID}`));
+  return isMine(durationEl?.parentElement?.querySelector(`#${NET_DURATION_ID}`));
 }
 
 export function clearNetDurationBadge(durationEl: HTMLElement | null): void {
-  durationEl?.parentElement?.querySelector(`#${NET_DURATION_ID}`)?.remove();
+  removeIfMine(durationEl?.parentElement?.querySelector(`#${NET_DURATION_ID}`));
 }

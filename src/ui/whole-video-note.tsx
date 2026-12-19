@@ -16,6 +16,7 @@ import type { SegmentCategory, SkipSegment } from '../core/types';
 import { getCategoryLabel, getMessages } from '../i18n';
 import type { NotePlace } from '../sites/adapter';
 import type { LocaleSetting } from '../storage/schema';
+import { isMine, mineOrGone, own } from './own';
 import { VoteButtons } from './player/parts';
 
 export const WHOLE_NOTE_HOST_ID = 'bsb-mesh-whole-note';
@@ -140,11 +141,12 @@ function WholeVideoNote(props: WholeVideoNoteProps) {
  * Returns `false` when it could not be placed (the caller then shows the label in the picture).
  */
 export function showWholeVideoNote(place: NotePlace, props: WholeVideoNoteProps): boolean {
-  let host = place.parent.querySelector<HTMLElement>(`#${WHOLE_NOTE_HOST_ID}`);
+  let host = mineOrGone(place.parent.querySelector<HTMLElement>(`#${WHOLE_NOTE_HOST_ID}`));
   if (!host) {
-    // (One note per page: a player that was rebuilt elsewhere takes its note along.)
+    // (One note per page: a player that was rebuilt elsewhere takes its note along. And none
+    // that an earlier copy of the script left behind.)
     place.parent.ownerDocument.getElementById(WHOLE_NOTE_HOST_ID)?.remove();
-    host = place.parent.ownerDocument.createElement('span');
+    host = own(place.parent.ownerDocument.createElement('span'));
     host.id = WHOLE_NOTE_HOST_ID;
     host.style.cssText =
       place.as === 'item'
@@ -170,9 +172,14 @@ export function showWholeVideoNote(place: NotePlace, props: WholeVideoNoteProps)
   return true;
 }
 
+/** Is the note of this copy of the script in the page? */
+export function hasWholeVideoNote(doc: Document): boolean {
+  return isMine(doc.getElementById(WHOLE_NOTE_HOST_ID));
+}
+
 export function clearWholeVideoNote(doc: Document): void {
   const host = doc.getElementById(WHOLE_NOTE_HOST_ID);
-  if (!host) return;
+  if (!host || !isMine(host)) return;
   const mount = host.shadowRoot?.querySelector<HTMLElement>('[data-bsb-mesh-root]');
   if (mount) render(null, mount);
   host.remove();

@@ -1,4 +1,6 @@
-const CTRL_WRAPPER_ID = 'bsb-mesh-player-controls';
+import { isMine, mineOrGone, own, removeIfMine } from './own';
+
+export const CTRL_WRAPPER_ID = 'bsb-mesh-player-controls';
 
 export interface PlayerControlHandlers {
   onTogglePanel: () => void;
@@ -101,11 +103,43 @@ function makePoiIcon(size: number): SVGElement {
  * to date often; the icon changes only with its kind or its size).
  */
 function showIcon(host: HTMLElement, key: string, make: () => SVGElement): void {
-  if (host.dataset.bsbIconKey === key && host.firstElementChild) {
+  if (host.dataset.bsbIconKey === key && host.querySelector('svg')) {
     return;
   }
-  host.replaceChildren(make());
+  const icon = make();
+  // The button is what a click hits, never the drawing inside it: a press that begins on a
+  // drawing which is replaced before the release would be no click at all.
+  icon.style.pointerEvents = 'none';
+  const old = host.querySelector(':scope > svg');
+  if (old) old.replaceWith(icon);
+  else host.prepend(icon);
   host.dataset.bsbIconKey = key;
+}
+
+/**
+ * The handlers of the session a set of buttons works for, looked up at every click: the buttons
+ * do what the session that drives them NOW wants.
+ */
+const handlersOf = new WeakMap<HTMLElement, PlayerControlHandlers>();
+/** What keeps the strip under a set of buttons as tall as the room the bar leaves there. */
+const stripWatchOf = new WeakMap<HTMLElement, ResizeObserver>();
+
+/** A site's bar can be taller than its buttons; up to this much of the room under ours also counts as the button. */
+const MAX_HIT_STRIP_PX = 16;
+
+/**
+ * Bilibili aligns its buttons to the top of a bar that is taller than they are (22 px in 35 px):
+ * a click a little low hits nothing. The strip under each of our buttons belongs to the button,
+ * exactly as far as the bar reaches and never beyond it.
+ */
+function fitHitStrips(controlsBar: HTMLElement, wrapper: HTMLElement): void {
+  const bar = controlsBar.getBoundingClientRect();
+  const row = wrapper.getBoundingClientRect();
+  const room = bar.height > 0 && row.height > 0 ? Math.floor(bar.bottom - row.bottom) : 0;
+  const height = room > 0 ? Math.min(room, MAX_HIT_STRIP_PX) : 0;
+  for (const strip of wrapper.querySelectorAll<HTMLElement>('[data-bsb-hit]')) {
+    strip.style.height = `${height}px`;
+  }
 }
 
 const IDLE_COLOR = 'rgba(255,255,255,0.88)';
@@ -126,20 +160,34 @@ export function syncPlayerControlButtons(
   handlers: PlayerControlHandlers,
 ): void {
   if (!controlsBar) return;
-  let wrapper = controlsBar.querySelector<HTMLDivElement>(`#${CTRL_WRAPPER_ID}`);
+  // (Buttons that an earlier copy of the script left in the bar have nobody listening behind
+  // them: they are taken out and made anew, see `own.ts`.)
+  let wrapper = mineOrGone(controlsBar.querySelector<HTMLDivElement>(`#${CTRL_WRAPPER_ID}`));
 
   if (!state.enabled) {
-    wrapper?.remove();
+    if (wrapper) dropButtons(wrapper);
     return;
   }
 
   const { buttonWidth, buttonHeight, alignSelf, iconSize, margin } = state;
 
   if (!wrapper) {
-    wrapper = document.createElement('div');
+    const made = own(document.createElement('div'));
+    wrapper = made;
     wrapper.id = CTRL_WRAPPER_ID;
 
     const setupBtn = (btn: HTMLButtonElement) => {
+      // What is done to our button is no business of the site's player: a press must not start
+      // one of its gestures, a double click must not be its "full screen". The RELEASE is let
+      // through on purpose: it may be the end of a drag that began on the site's own slider, and
+      // a site that never hears of it would keep the slider stuck to the mouse.
+      for (const type of ['mousedown', 'pointerdown', 'dblclick']) {
+        btn.addEventListener(type, (e) => e.stopPropagation());
+      }
+      const strip = document.createElement('span');
+      strip.dataset.bsbHit = '1';
+      strip.style.cssText = 'position:absolute;left:0;right:0;top:100%;height:0;';
+      btn.appendChild(strip);
       btn.style.cssText =
         'position:relative;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:none;color:rgba(255,255,255,0.88);cursor:pointer;outline-offset:-2px;padding:0;margin:0;border-radius:6px;line-height:1;box-sizing:border-box;transition:background 0.15s ease,color 0.15s ease,transform 0.12s ease;';
       btn.addEventListener('mouseenter', () => {
@@ -164,7 +212,7 @@ export function syncPlayerControlButtons(
     poiBtn.style.color = HIGHLIGHT_COLOR;
     poiBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      handlers.onJumpPoi();
+      handlersOf.get(made)?.onJumpPoi();
     });
 
     const markBtn = document.createElement('button');
@@ -173,7 +221,7 @@ export function syncPlayerControlButtons(
     setupBtn(markBtn);
     markBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      handlers.onToggleMark();
+      handlersOf.get(made)?.onToggleMark();
     });
 
     const panelBtn = document.createElement('button');
@@ -182,7 +230,8 @@ export function syncPlayerControlButtons(
     setupBtn(panelBtn);
     const panelIcon = document.createElement('span');
     panelIcon.dataset.bsbIcon = '1';
-    panelIcon.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;';
+    panelIcon.style.cssText =
+      'display:inline-flex;align-items:center;justify-content:center;pointer-events:none;';
     const badge = document.createElement('span');
     badge.dataset.bsbBadge = '1';
     badge.style.cssText =
@@ -191,16 +240,29 @@ export function syncPlayerControlButtons(
     panelBtn.appendChild(badge);
     panelBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      handlers.onTogglePanel();
+      handlersOf.get(made)?.onTogglePanel();
     });
 
     wrapper.appendChild(poiBtn);
     wrapper.appendChild(markBtn);
     wrapper.appendChild(panelBtn);
     controlsBar.prepend(wrapper);
-  }
 
-  wrapper.style.cssText = `display:inline-flex;align-items:center;align-self:${alignSelf};flex-shrink:0;gap:2px;margin:${margin};vertical-align:middle;height:${buttonHeight}px;line-height:${buttonHeight}px;pointer-events:auto;`;
+    if (typeof ResizeObserver === 'function') {
+      // (The bar changes its height with the player's mode: the strips follow.)
+      const watch = new ResizeObserver(() => {
+        const bar = made.parentElement;
+        if (bar) fitHitStrips(bar, made);
+      });
+      watch.observe(controlsBar);
+      watch.observe(made);
+      stripWatchOf.set(made, watch);
+    }
+  }
+  handlersOf.set(wrapper, handlers);
+
+  // Above the neighbours a site stacks (Bilibili's quality button is `z-index: 2`).
+  wrapper.style.cssText = `position:relative;z-index:3;display:inline-flex;align-items:center;align-self:${alignSelf};flex-shrink:0;gap:2px;margin:${margin};vertical-align:middle;height:${buttonHeight}px;line-height:${buttonHeight}px;pointer-events:auto;`;
 
   const applyButtonBox = (btn: HTMLButtonElement) => {
     btn.style.width = `${buttonWidth}px`;
@@ -258,11 +320,21 @@ export function syncPlayerControlButtons(
   }
 }
 
-/** Are the buttons (still) in this control bar? A player may rebuild its bar and drop them. */
+function dropButtons(wrapper: HTMLElement): void {
+  stripWatchOf.get(wrapper)?.disconnect();
+  stripWatchOf.delete(wrapper);
+  removeIfMine(wrapper);
+}
+
+/**
+ * Are the buttons of this copy of the script (still) in this control bar? A player may rebuild
+ * its bar and drop them.
+ */
 export function hasPlayerControlButtons(controlsBar: HTMLElement | null): boolean {
-  return Boolean(controlsBar?.querySelector(`#${CTRL_WRAPPER_ID}`));
+  return isMine(controlsBar?.querySelector(`#${CTRL_WRAPPER_ID}`));
 }
 
 export function clearPlayerControlButtons(controlsBar: HTMLElement | null): void {
-  controlsBar?.querySelector(`#${CTRL_WRAPPER_ID}`)?.remove();
+  const wrapper = controlsBar?.querySelector<HTMLElement>(`#${CTRL_WRAPPER_ID}`);
+  if (wrapper && isMine(wrapper)) dropButtons(wrapper);
 }

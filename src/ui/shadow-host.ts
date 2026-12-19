@@ -1,3 +1,5 @@
+import { mineOrGone, own } from './own';
+
 /**
  * Creates a style-isolated Shadow DOM container for injecting extension UI
  * (skip notices, segment submission bar, full-video badges) without leaking
@@ -8,7 +10,9 @@ export function mountShadowHost(
   hostId: string,
   stylesCss: string,
 ): { host: HTMLElement; shadow: ShadowRoot; mountPoint: HTMLDivElement } {
-  const existing = parent.querySelector<HTMLElement>(`#${CSS.escape(hostId)}`);
+  // (A host that an earlier copy of the script left behind carries that copy's styles and
+  // listeners: it is taken out, see `own.ts`.)
+  const existing = mineOrGone(parent.querySelector<HTMLElement>(`#${CSS.escape(hostId)}`));
   if (existing?.shadowRoot) {
     const mountPoint =
       existing.shadowRoot.querySelector<HTMLDivElement>('[data-bsb-mesh-root]') ??
@@ -16,7 +20,7 @@ export function mountShadowHost(
     return { host: existing, shadow: existing.shadowRoot, mountPoint };
   }
 
-  const host = document.createElement('div');
+  const host = own(document.createElement('div'));
   host.id = hostId;
   // Inline layout rules MUST follow `all: initial` because inline styles outrank `:host`.
   host.style.cssText =
