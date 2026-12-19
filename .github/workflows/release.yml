@@ -50,6 +50,10 @@ jobs:
           npm test
 
       - name: Build and zip Chrome & Firefox packages
+        env:
+          # What is published is a release build (wxt.config.ts): without this the packages
+          # would call themselves "(Dev)" and mark their requests as a developer's build.
+          BSB_BUILD_CHANNEL: release
         run: |
           npm run zip
           npm run zip:firefox

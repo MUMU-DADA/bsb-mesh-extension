@@ -75,7 +75,11 @@ export const ZH_CN: MessageCatalog = {
       showProgress: '在进度条上标出片段',
       showProgressHint: '用分类的颜色标出每个片段的位置。',
       showFullLabels: '显示整片标签',
-      showFullLabelsHint: '整个视频都是赞助、AI 生成等内容时，在播放器角落提示。',
+      showFullLabelsHint:
+        '整个视频都是赞助、AI 生成等内容时，在视频标题旁提示；全屏时改在画面角落，几秒后自动隐去。',
+      showCoverLabels: '在视频封面上标出整片标签',
+      showCoverLabelsHint:
+        '浏览首页、搜索结果和推荐列表时，在封面角上标出带整片标签的视频，不用点进去就能避开。只查询屏幕上看得到的封面，方式与播放时相同：节点只看到视频编号哈希的前几位。',
       showButtons: '在控制栏显示按钮',
       showButtonsHint: '标记片段、打开片段列表的快捷按钮。',
       showNotice: '跳过时提示',
@@ -292,6 +296,14 @@ export const ZH_CN: MessageCatalog = {
     },
     about: {
       version: '版本',
+      channels: {
+        dev: '测试版',
+        cws: 'Chrome 应用商店',
+        'edge-store': 'Edge 加载项',
+        amo: 'Firefox 附加组件',
+        github: 'GitHub 离线包',
+        other: '其他来源',
+      },
       network: '网络',
       homepage: '项目主页',
       source: '源代码',
@@ -315,6 +327,22 @@ export const ZH_CN: MessageCatalog = {
     listFull: '身份列表已经满了（最多 12 个），请先移除一个不用的。',
     identityRetired: '这个身份已经注销，不能切换过去。',
     cannotRemoveActive: '正在使用的身份不能移除，请先切换到另一个。',
+    powTooHigh: '节点现在要求的计算量太高，请过几分钟再试',
+    wait: (w) =>
+      w.unit === 'moment' ? '1 分钟' : w.unit === 'minutes' ? `${w.count} 分钟` : `${w.count} 小时`,
+    refused: {
+      slowDown: (wait) => `提交得太快了，请过 ${wait}再试`,
+      dayUsed: (wait) => `今天的提交数量已到上限，约 ${wait}后恢复`,
+      votesUsed: (wait) => `今天的投票数量已到上限，约 ${wait}后恢复`,
+      againstUsed: (wait) => `今天的反对票已到上限，约 ${wait}后恢复`,
+      againstAuthorUsed: (wait) => `今天给这位作者的反对票已到上限，约 ${wait}后恢复`,
+      profileUsed: (wait) => `今天修改资料的次数已到上限，约 ${wait}后恢复`,
+      addressBusy: (wait) => `你所在的网络里新用户提交得太多，请过 ${wait}再试`,
+      videoFull: () => '这个视频今天收到的新片段已经够多了，请明天再试',
+      nodeBusy: () => '节点现在很忙，请过几分钟再试',
+      alreadySubmitted: () => '你已经提交过这个片段了',
+      clockWrong: () => '这条记录的时间和节点相差太多，请检查设备的系统时间',
+    },
   },
 
   // ---- Inside the player ----

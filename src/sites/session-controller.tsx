@@ -27,7 +27,17 @@ import {
   type ExtensionSettings,
   type PersistedVideoDrafts,
 } from '../storage/schema';
-import { clearPlayerControlButtons, syncPlayerControlButtons } from '../ui/player-controls';
+import {
+  clearPlayerControlButtons,
+  hasPlayerControlButtons,
+  syncPlayerControlButtons,
+} from '../ui/player-controls';
+import {
+  clearWholeVideoNote,
+  playerFillsWindow,
+  showWholeVideoNote,
+  WHOLE_NOTE_HOST_ID,
+} from '../ui/whole-video-note';
 import { PLAYER_OVERLAY_CSS } from '../ui/player-overlay.css';
 import {
   PlayerOverlay,
@@ -37,6 +47,7 @@ import {
 import {
   clearNetDurationBadge,
   clearProgressBarOverlay,
+  hasNetDurationBadge,
   hasProgressBarOverlay,
   renderProgressBarOverlay,
   syncNetDurationBadge,
@@ -44,12 +55,18 @@ import {
 import { mountShadowHost } from '../ui/shadow-host';
 import type {
   ChannelInfo,
+  NotePlace,
   PlayableVideoElement,
   SiteAdapter,
   VideoFrameCallbackMetadataLike,
 } from './adapter';
 
 const OVERLAY_HOST_ID = 'bsb-mesh-overlay-host';
+/**
+ * How long the label for the whole video waits for a site that is not ready for it, before it is
+ * shown in the picture after all.
+ */
+const WHOLE_NOTE_WAIT_MS = 10_000;
 const ALL_ACTIONS: ActionType[] = ['skip', 'mute', 'full', 'poi', 'chapter'];
 
 /**
@@ -97,6 +114,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
   let toastTotalMs = 0;
   let toastRemainingMs = 0;
   let toastHovered = false;
+  /** Where the label for the whole video was put when it was last placed. */
+  let wholeWhere: 'none' | 'wait' | 'outside' | 'picture' = 'none';
+  /** Since when the site's page has not been ready for the label (`findNotePlace`: 'later'). */
+  let wholeWaitSince: number | null = null;
   let lastCountdownTickAt = 0;
 
   let hoverTooltip: ProgressHoverState | null = null;
@@ -621,16 +642,81 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     }
   };
 
+  /**
+   * The label for the whole video goes next to the player where the site has room for it and
+   * that room can be seen; in full screen (or the site's "full page" mode) it goes into the
+   * picture. Returns `true` when it is shown outside.
+   */
+  const wholeLabelsNow = (): readonly SkipSegment[] =>
+    settings.showFullVideoLabels && isSiteEnabled() && media ? engine.getFullVideoLabels() : [];
+
+  /**
+   * Where the label for the whole video belongs at this moment: next to the player (`place`),
+   * nowhere yet (`wait`: the site's page is not ready to be touched; better a moment without
+   * the label than the label jumping from the picture to its place), or in the picture.
+   */
+  const wholeLabelTarget = ():
+    | { where: 'none' | 'wait' | 'picture' }
+    | { where: 'outside'; place: NotePlace } => {
+    if (wholeLabelsNow().length === 0) return { where: 'none' };
+    const box = playerContainer?.getBoundingClientRect();
+    if (box && playerFillsWindow(box, window.innerWidth, window.innerHeight)) {
+      return { where: 'picture' };
+    }
+    const place = adapter.findNotePlace?.(document) ?? null;
+    if (place === 'later') {
+      wholeWaitSince ??= performance.now();
+      return { where: performance.now() - wholeWaitSince < WHOLE_NOTE_WAIT_MS ? 'wait' : 'picture' };
+    }
+    return place ? { where: 'outside', place } : { where: 'picture' };
+  };
+
+  const placeWholeLabels = (): boolean => {
+    const target = wholeLabelTarget();
+    wholeWhere = target.where;
+    if (target.where !== 'outside') {
+      clearWholeVideoNote(document);
+      // (While waiting, nothing is shown in the picture either.)
+      return target.where === 'wait';
+    }
+    const labels = wholeLabelsNow();
+    const shown = showWholeVideoNote(target.place, {
+      locale: settings.locale,
+      labels,
+      userVotes,
+      categoryColors: settings.categoryColors,
+      onVote: (uuid, vote) => {
+        // (Pressing the vote one has given takes it back, as inside the player.)
+        const undo = userVotes[uuid] === vote;
+        void handleVote(uuid, undo ? 'undo' : vote).then((res) => {
+          const p = getMessages(settings.locale).player;
+          setTransientToast(
+            {
+              kind: 'info',
+              message: res.ok ? (undo ? p.voteUndone : p.voteSent) : (res.error ?? p.voteFailed),
+            },
+            res.ok ? 2_500 : 6_000,
+          );
+          renderOverlay();
+        });
+      },
+    });
+    if (!shown) wholeWhere = 'picture';
+    return shown;
+  };
+
   const renderOverlay = () => {
     if (!isSiteEnabled() || !media) {
       if (shadowMount) {
         render(null, shadowMount);
       }
+      clearWholeVideoNote(document);
       return;
     }
     void loadLockReasonsIfWanted();
     ensureOverlayMount();
     if (!shadowMount) return;
+    const wholeOutside = placeWholeLabels();
 
     const currentTime = videoEl && Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
     const duration = videoEl && Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
@@ -671,7 +757,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         prefillEnd={prefillEnd}
         previewingKey={previewingKey}
         verifiedPreviewKeys={[...verifiedPreviewKeys]}
-        showFullLabels={settings.showFullVideoLabels}
+        showFullLabels={settings.showFullVideoLabels && !wholeOutside}
         onToastHoverChange={(hovered) => {
           toastHovered = hovered;
           if (!hovered) {
@@ -843,7 +929,13 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     const duration = videoEl && Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
     const summary = engine.computeNetDuration(duration);
     const sig = `${enabled}|${Math.round(summary.netDuration)}|${Math.round(summary.autoSkippedSeconds)}|${durationDisplayEl ? 1 : 0}`;
-    if (!force && sig === lastNetDurationSignature) {
+    // (As with the marks on the progress bar: a rebuilt player has lost it.)
+    const badgeGone =
+      enabled &&
+      summary.autoSkippedSeconds >= 1 &&
+      durationDisplayEl !== null &&
+      !hasNetDurationBadge(durationDisplayEl);
+    if (!force && !badgeGone && sig === lastNetDurationSignature) {
       return;
     }
     lastNetDurationSignature = sig;
@@ -877,7 +969,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
           margin: '0 6px',
         };
     const sig = `${enabled}|${count}|${drafts.length}|${pendingMarkStart !== null ? 1 : 0}|${hasPoi ? 1 : 0}|${settings.locale}|${settings.keybinds.toggleMark}|${settings.keybinds.togglePanel}|${settings.keybinds.skipOrPoi}|${controlsBar ? 1 : 0}|${metrics.buttonWidth}x${metrics.buttonHeight}|${metrics.alignSelf}`;
-    if (!force && sig === lastControlsSignature) {
+    // A player may rebuild its control bar (Bilibili does when its page is built a second time)
+    // and throw our buttons away with it: then they are put in again.
+    const buttonsGone = enabled && controlsBar !== null && !hasPlayerControlButtons(controlsBar);
+    if (!force && !buttonsGone && sig === lastControlsSignature) {
       return;
     }
     lastControlsSignature = sig;
@@ -1286,6 +1381,17 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     syncNetDuration(false);
 
     let needsOverlayRender = channelUpdated;
+    // Into full screen or out of it, or the site rebuilt the line the label sits in: the label
+    // for the whole video changes its place.
+    if (wholeWhere !== 'none') {
+      const target = wholeLabelTarget().where;
+      if (
+        target !== wholeWhere ||
+        (target === 'outside' && !document.getElementById(WHOLE_NOTE_HOST_ID))
+      ) {
+        needsOverlayRender = true;
+      }
+    }
 
     // Smooth hover-pausing countdown bar for transient toasts.
     if (toast && toastTotalMs > 0) {
@@ -1530,6 +1636,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
     clearProgressBarOverlay(miniProgressHost);
     clearNetDurationBadge(durationDisplayEl);
     clearPlayerControlButtons(controlsBar);
+    clearWholeVideoNote(document);
     playerContainer?.querySelector(`#${OVERLAY_HOST_ID}`)?.remove();
   };
 }

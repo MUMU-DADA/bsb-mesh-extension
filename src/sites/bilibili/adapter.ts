@@ -3,6 +3,7 @@ import type { MediaContext, SegmentCategory } from '../../core/types';
 import type {
   ChannelInfo,
   ControlBarMetrics,
+  NotePlace,
   PlayableVideoElement,
   SiteAdapter,
 } from '../adapter';
@@ -188,6 +189,12 @@ async function resolveBangumiEpisode(id: string, doc: Document): Promise<Bangumi
   return episodes.find((episode) => episode.epId === epId) ?? null;
 }
 
+/**
+ * How long after the page finished loading a part of it may still wait to be taken over by the
+ * site's scripts, before it is treated as plain HTML (`pageCanBeTouched`).
+ */
+const TAKE_OVER_PATIENCE_MS = 20_000;
+
 export class BilibiliAdapter implements SiteAdapter {
   readonly service = 'Bilibili' as const;
   readonly usesCid = true;
@@ -348,6 +355,50 @@ export class BilibiliAdapter implements SiteAdapter {
       doc.querySelector<HTMLElement>('.bpx-player-container') ??
       doc.querySelector<HTMLElement>('#bilibili-player')
     );
+  }
+
+  readonly coverLinkSelector = 'a[href*="/video/BV"], a[href*="/video/av"]';
+
+  videoIdOfLink(url: URL): string | null {
+    const id = this.extractMediaContext(url)?.videoId;
+    return id && /^BV[0-9A-Za-z]{10}$/.test(id) ? id : null;
+  }
+
+  /**
+   * A video page arrives as HTML made by the server, and the site's scripts take it over a moment
+   * later (Vue 2: the mark asked for here is on it until then). A node put in before that makes
+   * the take-over fail: the site then throws the whole page away and builds it again, player
+   * included. So: nothing is added before the mark is gone.
+   *
+   * (The home page and the search are taken over differently: there a node put in early is
+   * simply removed, and whoever put it in has to put it in again.)
+   *
+   * Asked about one element, only the server-made part around that element counts. And a mark
+   * that is still there long after the page finished loading is on HTML nobody will take over.
+   */
+  pageCanBeTouched(doc: Document, where?: Element | null): boolean {
+    const pending = where
+      ? where.closest('[data-server-rendered]')
+      : doc.querySelector('[data-server-rendered]');
+    if (!pending) return true;
+    if (doc.readyState !== 'complete') return false;
+    this.loadedAt ??= performance.now();
+    return performance.now() - this.loadedAt > TAKE_OVER_PATIENCE_MS;
+  }
+
+  /** When the page was first seen fully loaded (`pageCanBeTouched`). */
+  private loadedAt: number | null = null;
+
+  findNotePlace(doc: Document): NotePlace | 'later' | null {
+    // The line under the title: rank, plays, comments, date.
+    const row = doc.querySelector<HTMLElement>(
+      '#viewbox_report .video-info-detail-list, .video-info-container .video-info-detail-list',
+    );
+    if (!row || row.getClientRects().length === 0) {
+      // (No such line, or not yet: while the site is still taking its page over, wait and see.)
+      return this.pageCanBeTouched(doc) ? null : 'later';
+    }
+    return this.pageCanBeTouched(doc, row) ? { parent: row, as: 'item' } : 'later';
   }
 
   findControlsBar(doc: Document): HTMLElement | null {

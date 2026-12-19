@@ -141,6 +141,10 @@ export function applyNetworkSnapshot(
     networkId: snapshot.network_id,
     genesisHash: snapshot.genesis_hash,
     established: snapshot.established !== false && snapshot.rules_supported !== false,
+    activeRulesVersion:
+      typeof snapshot.active_rules_version === 'number'
+        ? snapshot.active_rules_version
+        : existing.activeRulesVersion,
     enabledServices: snapshot.enabled_services ?? existing.enabledServices,
     submitPowBits: snapshot.pow?.effective_submit_pow_bits ?? DEFAULT_SUBMIT_POW_BITS,
     votePowBits: snapshot.pow?.effective_vote_pow_bits ?? DEFAULT_VOTE_POW_BITS,
@@ -149,6 +153,26 @@ export function applyNetworkSnapshot(
     lastCheckedAt: now,
     probedAt: now,
   };
+}
+
+/**
+ * The rule set in force on a network, as its nodes report it: the newest number any usable node of
+ * that network gave. `fallback` (what this version of the extension was built with) is shown until
+ * a node has been asked. The number is for the user's eyes only: nothing the extension does
+ * depends on it, the nodes apply the rules.
+ */
+export function rulesInForce(
+  nodes: readonly MeshNodeRecord[],
+  networkId: string,
+  fallback: number,
+): number {
+  let newest: number | null = null;
+  for (const node of nodes) {
+    if (node.networkId !== networkId || !node.established) continue;
+    const said = node.activeRulesVersion;
+    if (typeof said === 'number' && (newest === null || said > newest)) newest = said;
+  }
+  return newest ?? fallback;
 }
 
 /** May requests go to this address without the user having said so? */

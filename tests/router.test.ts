@@ -9,6 +9,7 @@ import {
   normalizeNodeUrl,
   rankNodesForRequest,
   recordNodeFailure,
+  rulesInForce,
   recordNodeSuccess,
 } from '../src/mesh/router';
 
@@ -224,5 +225,87 @@ describe('mesh node router & consensus verification', () => {
     const badRes = evaluateRootConsensus([n1, rogue]);
     expect(badRes.consistent).toBe(false);
     expect(badRes.mismatches.length).toBeGreaterThan(0);
+  });
+});
+
+describe('when the network moves to a newer rule set (8 -> 9)', () => {
+  // What a node answers at `GET /mesh/v1/network`: the rules its program was built for, the rules
+  // in force on the network, and whether the program can follow them.
+  const says = (over: Record<string, unknown>) =>
+    ({
+      protocol: 'bsb-mesh/v1',
+      version: '0.1.8',
+      network_id: MAINNET_PROFILE.networkId,
+      genesis_hash: 'g',
+      node_pubkey: 'k',
+      node_name: 'n',
+      established: true,
+      enabled_services: ['Bilibili', 'YouTube'],
+      rules_version: 8,
+      active_rules_version: 8,
+      rules_supported: true,
+      ...over,
+    }) as unknown as MeshNetworkSnapshot;
+
+  it('a node is used the same under rule set 8 and under rule set 9: the number is not looked at', () => {
+    const before = applyNetworkSnapshot(makeNode({}), says({}), MAINNET_PROFILE.networkId);
+    const after = applyNetworkSnapshot(
+      makeNode({}),
+      says({ active_rules_version: 9 }),
+      MAINNET_PROFILE.networkId,
+    );
+    expect(before?.established).toBe(true);
+    expect(after?.established).toBe(true);
+    // The network is still the same one: its ID does not change with its rules.
+    expect(after?.networkId).toBe(MAINNET_PROFILE.networkId);
+  });
+
+  it('a node whose program is too old for the rules in force comes after every other node', () => {
+    const old = applyNetworkSnapshot(
+      makeNode({ url: 'https://old.example.com', rttMs: 5 }),
+      says({ version: '0.1.7', active_rules_version: 9, rules_supported: false }),
+      MAINNET_PROFILE.networkId,
+    )!;
+    const current = applyNetworkSnapshot(
+      makeNode({ url: 'https://current.example.com', rttMs: 400 }),
+      says({ active_rules_version: 9 }),
+      MAINNET_PROFILE.networkId,
+    )!;
+    expect(old.established).toBe(false);
+    for (const intent of ['read', 'write'] as const) {
+      expect(
+        urls(
+          rankNodesForRequest([old, current], {
+            service: 'Bilibili',
+            intent,
+            expectedNetworkId: MAINNET_PROFILE.networkId,
+          }),
+        ),
+      ).toEqual(['https://current.example.com', 'https://old.example.com']);
+    }
+  });
+
+  it('the settings page shows the rule set the nodes report, not a number built into the extension', () => {
+    const id = MAINNET_PROFILE.networkId;
+    const node = (over: Record<string, unknown>, url: string) =>
+      applyNetworkSnapshot(makeNode({ url }), says(over), id)!;
+    // Nobody asked yet: what the extension was built with.
+    expect(rulesInForce([makeNode({})], id, 8)).toBe(8);
+    expect(rulesInForce([node({}, 'https://a.example.com')], id, 8)).toBe(8);
+    // The network has moved on: the nodes say 9, and so does the page.
+    expect(
+      rulesInForce(
+        [
+          node({ active_rules_version: 9 }, 'https://a.example.com'),
+          node({ active_rules_version: 9 }, 'https://b.example.com'),
+        ],
+        id,
+        8,
+      ),
+    ).toBe(9);
+    // A node of another network, or one too old to follow the rules, does not count.
+    const other = { ...node({ active_rules_version: 12 }, 'https://c.example.com'), networkId: 'x' };
+    const old = node({ active_rules_version: 11, rules_supported: false }, 'https://d.example.com');
+    expect(rulesInForce([other, old, node({ active_rules_version: 9 }, 'https://a.example.com')], id, 8)).toBe(9);
   });
 });

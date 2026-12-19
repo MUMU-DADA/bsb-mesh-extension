@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { MAINNET_PROFILE } from '../../../core/networks';
 import { hostPattern, isFirefoxFamily } from '../../../core/platform';
 import type { ConsensusCheckResult, MeshNodeRecord } from '../../../core/types';
-import { normalizeNodeUrl } from '../../../mesh/router';
+import { normalizeNodeUrl, rulesInForce } from '../../../mesh/router';
 import type { BasicActionResponse } from '../../../messaging/protocol';
 import { ask } from '../../../messaging/channel';
 import { Icon, Switch } from '../../../ui/kit';
@@ -277,7 +277,13 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
             <span class="mono wrap">{settings.activeNetwork.networkId}</span>
           </Row>
           <Row label={n.rulesVersion}>
-            <span class="mono">{settings.activeNetwork.rulesVersion}</span>
+            <span class="mono" data-rules-in-force>
+              {rulesInForce(
+                meshStatus?.nodes ?? [],
+                settings.activeNetwork.networkId,
+                settings.activeNetwork.rulesVersion,
+              )}
+            </span>
           </Row>
           <Row label={n.compare} hint={n.compareHint}>
             <button type="button" class="btn small" disabled={comparing} onClick={() => void compare()}>

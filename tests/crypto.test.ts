@@ -10,9 +10,11 @@ import {
   formatDefaultDisplayName,
   generateMasterSeedHex,
   hexToBytes,
+  mineCanonicalPow,
   parseMasterSeedHex,
   resolveEffectiveDisplayName,
 } from '../src/core/crypto';
+import { sha256 } from '@noble/hashes/sha2.js';
 
 // Official Suite-1 (Ed25519 + ML-DSA-44) test vector frozen in bsb-mesh/docs/vectors/hybrid_test_vectors.json
 const VECTOR_MASTER_SEED = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
@@ -95,6 +97,39 @@ describe('native Suite-1 (Ed25519 + ML-DSA-44) cryptography', () => {
     expect(profile.subject_kind).toBe('pubkey');
     expect(profile.subject_id).toBe(kp.keyId);
     expect(countLeadingZeroBits(hexToBytes(profile.profile_hash))).toBeGreaterThanOrEqual(10);
+  });
+
+  it('mines the same nonce and hash as hashing the whole text at every try', async () => {
+    // A record of the usual length (a few SHA-256 blocks before the nonce), and one so short
+    // that the nonce is in the first block.
+    for (const filler of ['x'.repeat(300), '']) {
+      const canon = `{"a":"${filler}","pow_nonce":0,"z":"end"}`;
+      for (const bits of [0, 1, 8, 12]) {
+        const got = await mineCanonicalPow(canon, bits);
+        // The slow way: every candidate text hashed from its first byte.
+        let nonce = 0;
+        let want: Uint8Array;
+        for (;;) {
+          want = sha256(new TextEncoder().encode(canon.replace('"pow_nonce":0', `"pow_nonce":${nonce}`)));
+          let zeros = 0;
+          for (const byte of want) {
+            if (byte === 0) {
+              zeros += 8;
+              continue;
+            }
+            zeros += Math.clz32(byte) - 24;
+            break;
+          }
+          if (zeros >= bits) break;
+          nonce += 1;
+        }
+        expect([filler.length, bits, got.nonce]).toEqual([filler.length, bits, nonce]);
+        expect(got.hashHex).toBe(Array.from(want, (b) => b.toString(16).padStart(2, '0')).join(''));
+      }
+    }
+    // Going on from a later nonce gives a nonce that is not below it.
+    const later = await mineCanonicalPow('{"pow_nonce":0}', 6, 1000);
+    expect(later.nonce).toBeGreaterThanOrEqual(1000);
   });
 
   it('canonicalizes JSON keys in strict code-unit order', () => {

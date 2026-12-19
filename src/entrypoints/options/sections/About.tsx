@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'preact/hooks';
+import { clientChannel, learnInstallType } from '../../../core/client-mark';
 import { MAINNET_PROFILE } from '../../../core/networks';
 import { Icon, Mark } from '../../../ui/kit';
 import { Group, Row, type SectionProps } from './shared';
@@ -11,6 +13,17 @@ const LINKS = {
 export function AboutSection({ t, settings }: SectionProps) {
   const a = t.options.about;
   const version = browser.runtime.getManifest().version;
+  // Where this copy came from: the likely answer at once, the browser's own a moment later.
+  const [channel, setChannel] = useState(clientChannel());
+  useEffect(() => {
+    let alive = true;
+    void learnInstallType().then((known) => {
+      if (alive) setChannel(known);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   return (
     <>
       <section class="group">
@@ -25,6 +38,9 @@ export function AboutSection({ t, settings }: SectionProps) {
       <Group>
         <Row label={a.version}>
           <span class="mono">{version}</span>
+          <span class="tag" data-channel={channel}>
+            {a.channels[channel]}
+          </span>
         </Row>
         <Row label={a.network}>
           <span class="mono">{settings.activeNetwork.name || MAINNET_PROFILE.name}</span>

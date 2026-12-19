@@ -1,4 +1,6 @@
 import type { ActionType, CategoryBehavior } from '../core/types';
+import type { ClientChannel } from '../core/client-mark';
+import type { RefusalKind, Wait } from '../mesh/refusal';
 
 /**
  * Every text the extension shows, in one language. A new language is a new file that fulfils this
@@ -85,6 +87,8 @@ export interface MessageCatalog {
       showProgressHint: string;
       showFullLabels: string;
       showFullLabelsHint: string;
+      showCoverLabels: string;
+      showCoverLabelsHint: string;
       showButtons: string;
       showButtonsHint: string;
       showNotice: string;
@@ -290,6 +294,8 @@ export interface MessageCatalog {
     };
     about: {
       version: string;
+      /** Where this copy came from, next to the version. */
+      channels: Record<ClientChannel, string>;
       network: string;
       homepage: string;
       source: string;
@@ -314,6 +320,12 @@ export interface MessageCatalog {
     listFull: string;
     identityRetired: string;
     cannotRemoveActive: string;
+    /** Every node in reach asks for far more proof-of-work than usual. */
+    powTooHigh: string;
+    /** A wait, as it is put into the sentences of `refused`: "5 minutes", "3 hours". */
+    wait: (wait: Wait) => string;
+    /** A node's "no" this extension knows the reason of (`mesh/refusal.ts`). */
+    refused: Record<RefusalKind, (wait: string) => string>;
   };
 
   // ---- Inside the player ----

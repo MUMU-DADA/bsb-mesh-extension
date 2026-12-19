@@ -52,6 +52,15 @@ export function meshSegmentsPath(service: ServiceName, prefix: string): string {
   return `/mesh/v1/segments/${encodeURIComponent(service)}/${encodeURIComponent(prefix.toLowerCase())}`;
 }
 
+/**
+ * Path of the lookup for covers in lists: only the labels for whole videos of a group. This one
+ * does carry a query, the same for everybody; a node answers it from memory for the many groups
+ * that have no such label (`core/cover-labels.ts`).
+ */
+export function meshWholeLabelsPath(service: ServiceName, prefix: string): string {
+  return `${meshSegmentsPath(service, prefix)}?actionType=full`;
+}
+
 /** Path of `GET /mesh/v1/locks/{service}/{prefix}`. */
 export function meshLocksPath(service: ServiceName, prefix: string): string {
   return `/mesh/v1/locks/${encodeURIComponent(service)}/${encodeURIComponent(prefix.toLowerCase())}`;

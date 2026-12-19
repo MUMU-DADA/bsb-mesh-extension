@@ -76,7 +76,10 @@ export const EN: MessageCatalog = {
       showProgressHint: 'Each segment is drawn in the colour of its category.',
       showFullLabels: 'Show whole-video labels',
       showFullLabelsHint:
-        'A note in the corner of the player when the whole video is sponsored, AI-generated and the like.',
+        'A note next to the title when the whole video is sponsored, AI-generated and the like. In full screen it shows in a corner of the picture and steps aside after a few seconds.',
+      showCoverLabels: 'Mark whole-video labels on covers',
+      showCoverLabelsHint:
+        'On the home page, in search results and in recommendations, a small mark on the cover of videos that carry such a label, so you know before opening them. Only covers on the screen are looked up, the same way as when playing: a node sees only the first characters of a hash of the video ID.',
       showButtons: 'Show buttons in the control bar',
       showButtonsHint: 'Shortcuts for marking a segment and opening the segment list.',
       showNotice: 'Tell me when something is skipped',
@@ -298,6 +301,14 @@ export const EN: MessageCatalog = {
     },
     about: {
       version: 'Version',
+      channels: {
+        dev: 'Test build',
+        cws: 'Chrome Web Store',
+        'edge-store': 'Edge Add-ons',
+        amo: 'Firefox Add-ons',
+        github: 'GitHub package',
+        other: 'Other source',
+      },
       network: 'Network',
       homepage: 'Project page',
       source: 'Source code',
@@ -321,6 +332,29 @@ export const EN: MessageCatalog = {
     listFull: 'The list of identities is full (12 at most): remove one you do not use first.',
     identityRetired: 'This identity was retired and cannot be put in use.',
     cannotRemoveActive: 'The identity in use cannot be removed: switch to another one first.',
+    powTooHigh: 'The nodes ask for far more computing than usual right now: please try again in a few minutes',
+    wait: (w) =>
+      w.unit === 'moment'
+        ? 'a minute'
+        : w.unit === 'minutes'
+          ? `${w.count} minutes`
+          : w.count === 1
+            ? 'an hour'
+            : `${w.count} hours`,
+    refused: {
+      slowDown: (wait) => `That was too fast: please try again in ${wait}`,
+      dayUsed: (wait) => `Today's limit for submissions is reached: it is back in about ${wait}`,
+      votesUsed: (wait) => `Today's limit for votes is reached: it is back in about ${wait}`,
+      againstUsed: (wait) => `Today's limit for downvotes is reached: it is back in about ${wait}`,
+      againstAuthorUsed: (wait) =>
+        `Today's limit for downvotes on this author's segments is reached: it is back in about ${wait}`,
+      profileUsed: (wait) => `Today's limit for profile changes is reached: it is back in about ${wait}`,
+      addressBusy: (wait) => `Too many new contributors are submitting from your network: please try again in ${wait}`,
+      videoFull: () => 'This video has taken enough new segments for today: please try again tomorrow',
+      nodeBusy: () => 'The node is busy: please try again in a few minutes',
+      alreadySubmitted: () => 'You have submitted this segment already',
+      clockWrong: () => "The time of this record is too far from the node's: please check your device's clock",
+    },
   },
 
   // ---- Inside the player ----

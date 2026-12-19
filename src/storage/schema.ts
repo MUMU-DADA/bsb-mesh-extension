@@ -48,6 +48,8 @@ export interface ExtensionSettings {
   categoryColors: Partial<Record<SegmentCategory, string>>;
   showProgressBarSegments: boolean;
   showFullVideoLabels: boolean;
+  /** Mark videos that carry a label for the whole video on their covers in lists (home, search, ...). */
+  showCoverLabels: boolean;
   showPlayerButtons: boolean;
   /** When false, auto-skip runs silently without popping up the skip toast. */
   showSkipNotice: boolean;
@@ -204,6 +206,7 @@ export function createDefaultSettings(): ExtensionSettings {
     categoryColors: {},
     showProgressBarSegments: true,
     showFullVideoLabels: true,
+    showCoverLabels: true,
     showPlayerButtons: true,
     showSkipNotice: true,
     noticeDurationMs: 5_000,

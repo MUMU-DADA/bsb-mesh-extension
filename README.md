@@ -2,6 +2,16 @@
 
 Clean-room, native post-quantum multi-site browser extension for **[bsb-mesh](https://github.com/MUMU-DADA/bsb-mesh)** — supporting **Bilibili**, **YouTube**, and future video sites via a pluggable `SiteAdapter` architecture.
 
+## Install
+
+| Browser | Where |
+| --- | --- |
+| Chrome, Brave, Vivaldi and other Chromium browsers | [Chrome Web Store](https://chromewebstore.google.com/detail/jaampimpapgpnjllkpgkhiijljjecimd) |
+| Microsoft Edge | in review at Edge Add-ons; until then from the Chrome Web Store, or the package by hand |
+| Firefox 140+ | in review at Firefox Add-ons; until then as a temporary add-on |
+
+The [install page](https://mumu-dada.github.io/bsb-mesh-extension/) (中文 / English) picks the right one for your browser and shows step by step how to install the package from the [latest release](https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest) by hand.
+
 ## Highlights
 
 - **Native Suite-1 Post-Quantum Identity (`Ed25519 + ML-DSA-44`)**:
@@ -13,9 +23,10 @@ Clean-room, native post-quantum multi-site browser extension for **[bsb-mesh](ht
   - Built-in `bsb-mesh-mainnet` profile (`network_id` pinned), node addresses from `GET /mesh/v1/nodes` (answered by the edge cache; fetched only while the extension is in use, at most every six hours — an idle browser asks the network nothing), site-aware routing, surge-PoW awareness, exponential failover, and on request a comparison of the nodes' root hashes (`global_root_xor` / `site_roots_xor`).
   - Only addresses that anchor nodes vouch for are used, unless the user allows community nodes or pins one.
   - Every request names the extension, its version, browser and system in its `Accept` header (`src/core/client-mark.ts`), so that nodes can count their clients without identifying anybody.
-- **Privacy & Edge-Cache Friendly**: SHA-256 hash-prefix queries (`/mesh/v1/segments/{service}/{prefix}`; 4 characters on Bilibili, 5 on YouTube) without any query string, so everybody asks with the same address; categories and the `cid` of multi-part Bilibili videos are filtered locally. The one read that names a video (why a category is locked) only happens when the user opens the panel. See [PRIVACY.md](PRIVACY.md).
+- **Privacy & Edge-Cache Friendly**: SHA-256 hash-prefix queries (`/mesh/v1/segments/{service}/{prefix}`; 4 characters on Bilibili, 5 on YouTube) without any query string, so everybody asks with the same address; categories and the `cid` of multi-part Bilibili videos are filtered locally. The lookup for covers in lists adds the fixed `?actionType=full`, again the same for everybody. The one read that names a video (why a category is locked) only happens when the user opens the panel. See [PRIVACY.md](PRIVACY.md).
 - **Full Playback & Co-Creation Workflow**:
   - Auto-skip (with adjacent chaining), manual prompt, auto-mute (with mute-state restoration), undo skip, rewind re-arming, POI highlights, chapters, and full-video / Bilibili AIGC badges.
+  - The label for the whole video sits next to the title, outside the picture (in full screen it shows in a corner and steps aside by itself); videos that carry one are marked on their covers in lists (home page, search, recommendations), looked up by hash prefix for the covers on the screen only, with a switch in Options.
   - Platform pre-roll ad isolation (pauses skipping & hides progress bar bands during YouTube ads).
   - Style-isolated Shadow DOM overlays, colored progress bar bands, player control bar buttons, in-player segment list, native signed voting, and timestamp submission drawer.
 - **Extensible Multi-Site Architecture & Minimal Permissions**: Only `storage` (no `<all_urls>`, no timer), targeting Chrome, Edge, and Firefox (MV3).

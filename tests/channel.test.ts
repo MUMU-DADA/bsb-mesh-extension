@@ -118,6 +118,7 @@ describe('every message goes through the channel', () => {
         );
       }
     }
-    expect(listeners).toBe(2);
+    // The background worker, the script of a video page, and the marks on covers in lists.
+    expect(listeners).toBe(3);
   });
 });

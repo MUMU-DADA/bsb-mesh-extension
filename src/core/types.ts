@@ -106,6 +106,10 @@ export interface MeshNetworkSnapshot {
   node_pubkey: string;
   node_name: string;
   established: boolean;
+  /** The rule set the node's program was built for, and the one in force on the network now. */
+  rules_version?: number;
+  active_rules_version?: number;
+  /** `false`: the node's program is too old for the rules in force; it refuses writes. */
   rules_supported?: boolean;
   enabled_services: ServiceName[];
   pow?: {
@@ -137,6 +141,8 @@ export interface MeshNodeRecord {
   networkId?: string;
   genesisHash?: string;
   established: boolean;
+  /** The rule set in force on the network, as this node said when it was last asked. */
+  activeRulesVersion?: number;
   isAnchor: boolean;
   enabledServices: ServiceName[];
   submitPowBits: number;

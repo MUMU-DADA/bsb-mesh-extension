@@ -5,7 +5,7 @@
  *
  * Every text comes from the catalog (`t.player`), in the user's language.
  */
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatTime, getCategoryColor } from '../core/categories';
 import type { NetDurationSummary, PreviewMode } from '../core/playback-engine';
 import type { DraftSegment, SegmentCategory, ServiceName, SkipSegment } from '../core/types';
@@ -88,6 +88,9 @@ export interface PlayerOverlayProps {
 /** The colour of a note that is not about a segment. */
 const PLAIN_NOTE_COLOR = '#338ced';
 
+/** How long the label for the whole video stays in the picture after the pointer last moved. */
+const WHOLE_LABEL_SHOWN_MS = 6_000;
+
 export function PlayerOverlay(props: PlayerOverlayProps) {
   const t = getMessages(props.locale);
   const p = t.player;
@@ -95,7 +98,30 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [submitting, setSubmitting] = useState(false);
   const [labelsHidden, setLabelsHidden] = useState(false);
+  const [labelsQuiet, setLabelsQuiet] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const form = useSubmitForm(props, t, setFeedback);
+
+  // In the picture the label for the whole video steps aside after a few seconds and comes back
+  // while the pointer moves over the player (as the site's own controls do).
+  const wholeInPicture = props.showFullLabels && !labelsHidden && props.fullLabels.length > 0;
+  useEffect(() => {
+    if (!wholeInPicture) return;
+    const shadow = rootRef.current?.getRootNode() as ShadowRoot | undefined;
+    const player = shadow?.host?.parentElement ?? null;
+    let timer = 0;
+    const wake = () => {
+      setLabelsQuiet(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setLabelsQuiet(true), WHOLE_LABEL_SHOWN_MS);
+    };
+    wake();
+    player?.addEventListener('pointermove', wake, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      player?.removeEventListener('pointermove', wake);
+    };
+  }, [wholeInPicture]);
 
   useEffect(() => {
     setTab(props.initialTab);
@@ -153,12 +179,12 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
   ].filter(Boolean);
 
   return (
-    <div class="bsb">
+    <div class="bsb" ref={rootRef}>
       <div class="tl">
         {props.showFullLabels &&
           !labelsHidden &&
           props.fullLabels.map((whole) => (
-            <div class="pill glass" key={whole.UUID}>
+            <div class={`pill whole glass${labelsQuiet ? ' quiet' : ''}`} key={whole.UUID}>
               <span class="dot" style={{ background: colorOf(whole.category) }} />
               <span class="pill-text">{p.wholeVideo(label(whole.category))}</span>
               <span class="pill-sep" />

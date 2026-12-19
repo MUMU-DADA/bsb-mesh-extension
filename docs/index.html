@@ -1,119 +1,553 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN" data-lang="zh">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BSB-Mesh — Decentralized Video Segment Skipper</title>
-  <meta name="description" content="Clean-room, open-source, post-quantum decentralized video segment skipper for Bilibili and YouTube.">
+  <title>bsb-mesh · 跳过 B 站与 YouTube 视频里的赞助广告</title>
+  <meta name="description" content="bsb-mesh 浏览器扩展：自动跳过 B 站和 YouTube 视频里的广告与废话片段，片段由大家一起标注，数据放在去中心化的网络上。免费、开源、不用注册。Skips sponsor reads and filler inside Bilibili and YouTube videos.">
+  <meta property="og:title" content="bsb-mesh · 跳过 B 站与 YouTube 视频里的赞助广告">
+  <meta property="og:description" content="Free and open source. Segments are marked by its users and shared over a decentralized network.">
+  <meta property="og:image" content="assets/shot-skip-zh.webp">
+  <link rel="icon" href="assets/icon-128.png">
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #ffffff;
-      --card: #f6f8fa;
-      --fg: #1f2328;
-      --muted: #59636e;
-      --border: #d0d7de;
-      --accent: #2563eb;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --ink: #16181d;
+      --ink2: #535a66;
+      --ink3: #7d8490;
+      --line: #dfe3e8;
+      --accent: #2a7ce0;
+      --accent-ink: #1c63bb;
+      --accent-wash: #e8f1fc;
+      --warn-wash: #fff6dd;
+      --warn-ink: #7a5600;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.06);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #0d1117;
-        --card: #161b22;
-        --fg: #e6edf3;
-        --muted: #8b949e;
-        --border: #30363d;
-        --accent: #58a6ff;
+        --bg: #0e1014;
+        --card: #171a20;
+        --ink: #eceef1;
+        --ink2: #a9aeb7;
+        --ink3: #7f858f;
+        --line: #2a2f38;
+        --accent: #3a8dee;
+        --accent-ink: #84b9f3;
+        --accent-wash: #16263b;
+        --warn-wash: #2c2410;
+        --warn-ink: #f1cf7a;
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.3);
       }
     }
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
       background: var(--bg);
-      color: var(--fg);
-      line-height: 1.65;
+      color: var(--ink);
+      font: 16px/1.65 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
-    main {
-      max-width: 780px;
-      margin: 0 auto;
-      padding: 48px 20px 64px;
+    /* One page, two languages: the one that is not chosen is not shown. */
+    html[data-lang="zh"] .en, html[data-lang="en"] .zh { display: none !important; }
+    a { color: var(--accent-ink); }
+    code {
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--accent-wash);
+      font: 0.88em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      word-break: break-all;
     }
-    h1 { margin: 0 0 8px; font-size: 2rem; }
-    p.lead { margin: 0 0 28px; color: var(--muted); font-size: 1.05rem; }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 14px;
-      margin: 24px 0 32px;
-    }
-    .card {
+    .wrap { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+
+    header { display: flex; align-items: center; gap: 14px; padding: 18px 0; }
+    header img { width: 34px; height: 34px; margin-right: -4px; }
+    header .name { font-weight: 700; font-size: 1.1rem; letter-spacing: 0.01em; }
+    header .gap { flex: 1; }
+    header a.plain { color: var(--ink2); text-decoration: none; font-size: 0.92rem; }
+    header a.plain:hover { color: var(--ink); }
+    .lang {
+      padding: 5px 11px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
       background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px 18px;
+      color: var(--ink2);
+      font: inherit;
+      font-size: 0.86rem;
+      cursor: pointer;
     }
-    .card h2 { margin: 0 0 6px; font-size: 1rem; }
-    .card p { margin: 0; font-size: 0.92rem; color: var(--muted); }
-    .links {
+    .lang:hover { color: var(--ink); border-color: var(--ink3); }
+
+    .hero { padding: 26px 0 8px; text-align: center; }
+    .hero h1 { margin: 0 auto 12px; max-width: 760px; font-size: clamp(1.7rem, 4.4vw, 2.5rem); line-height: 1.22; letter-spacing: -0.01em; }
+    .hero p.lead { margin: 0 auto; max-width: 640px; color: var(--ink2); font-size: 1.06rem; }
+
+    .install { margin: 28px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .opt {
       display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      margin-top: 24px;
-    }
-    a.btn {
-      display: inline-block;
-      padding: 10px 16px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      color: var(--fg);
-      text-decoration: none;
-      font-weight: 500;
+      flex-direction: column;
+      gap: 8px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
       background: var(--card);
+      text-align: left;
     }
-    a.btn.primary {
+    .opt.mine { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash), var(--shadow); order: -1; }
+    .opt h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.02rem; }
+    .opt h2 .yours {
+      display: none;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: var(--accent-wash);
+      color: var(--accent-ink);
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+    .opt.mine h2 .yours { display: inline-block; }
+    .opt p { margin: 0; color: var(--ink2); font-size: 0.9rem; flex: 1; }
+    .opt .state { display: none; align-items: center; gap: 6px; color: var(--warn-ink); font-size: 0.84rem; }
+    .opt.waiting .state { display: flex; }
+    .opt .state::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #e0a100; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 42px;
+      padding: 8px 16px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--card);
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 0.95rem;
+      text-decoration: none;
+      text-align: center;
+    }
+    .btn:hover { border-color: var(--ink3); }
+    .btn.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+    .btn.primary:hover { filter: brightness(1.07); }
+    .opt.waiting .btn.primary { border-color: var(--line); background: var(--card); color: var(--ink); }
+    .opt .more { font-size: 0.84rem; color: var(--ink3); }
+    .note-mobile {
+      display: none;
+      margin: 22px auto 0;
+      max-width: 640px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--warn-wash);
+      color: var(--warn-ink);
+      font-size: 0.92rem;
+    }
+    html[data-device="mobile"] .note-mobile { display: block; }
+
+    .shot { margin: 34px auto 0; border-radius: 18px; overflow: hidden; box-shadow: var(--shadow); border: 1px solid var(--line); background: #0d1b33; }
+    .shot img { display: block; width: 100%; height: auto; }
+
+    section { padding: 46px 0 0; }
+    section > h2 { margin: 0 0 6px; font-size: 1.4rem; }
+    section > p.sub { margin: 0 0 20px; color: var(--ink2); }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .card { padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+    .card h3 { margin: 0 0 6px; font-size: 1rem; }
+    .card p { margin: 0; color: var(--ink2); font-size: 0.92rem; }
+    .dots { display: flex; gap: 5px; margin-bottom: 12px; }
+    .dots i { width: 22px; height: 6px; border-radius: 3px; }
+
+    .tabs { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+    .tabs button {
+      padding: 7px 16px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--ink2);
+      font: inherit;
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+    }
+    .tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
+    .how { display: none; margin-top: 16px; }
+    .how.on { display: block; }
+    .get { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 8px; }
+    .get .file { color: var(--ink3); font-size: 0.86rem; }
+    ol.steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; counter-reset: step; }
+    ol.steps li { counter-increment: step; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+    ol.steps li h3 { display: flex; align-items: center; gap: 9px; margin: 0 0 6px; font-size: 0.98rem; }
+    ol.steps li h3::before {
+      content: counter(step);
+      flex: none;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
       background: var(--accent);
-      border-color: var(--accent);
       color: #fff;
+      font-size: 0.82rem;
+      line-height: 24px;
+      text-align: center;
     }
-    footer {
-      margin-top: 48px;
-      padding-top: 16px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 0.88rem;
+    ol.steps li p { margin: 0 0 12px; color: var(--ink2); font-size: 0.92rem; }
+    /* Small drawings of what the browser shows at each step. */
+    .mock {
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--bg);
+      font-size: 0.8rem;
+      color: var(--ink2);
+      overflow: hidden;
     }
-    footer a { color: var(--accent); text-decoration: none; }
+    .mock .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .mock .url { flex: 1; min-width: 150px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mock .switch { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); white-space: nowrap; }
+    .mock .switch i { position: relative; width: 30px; height: 17px; border-radius: 999px; background: var(--accent); }
+    .mock .switch i::after { content: ""; position: absolute; top: 2px; right: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; }
+    .mock .chip { padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); white-space: nowrap; }
+    .mock .chip.hot { border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 3px var(--accent-wash); font-weight: 600; }
+    .mock .folder { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+    .mock .ico { flex: none; width: 34px; height: 24px; margin-top: 5px; border-radius: 0 5px 5px 5px; background: #e0a100; position: relative; }
+    .mock .ico::before { content: ""; position: absolute; left: 0; top: -5px; width: 15px; height: 6px; border-radius: 4px 4px 0 0; background: #e0a100; }
+    .mock .zip { flex: none; width: 24px; height: 30px; border-radius: 4px; border: 1.5px solid var(--ink3); background: repeating-linear-gradient(180deg, var(--ink3) 0 2px, transparent 2px 5px) 50% 0 / 4px 100% no-repeat; }
+    .mock .arrow { color: var(--ink3); font-size: 1.1rem; }
+    .mock .tile { flex: none; width: 24px; height: 24px; border-radius: 6px; background: url(assets/icon-128.png) center / 132% no-repeat; }
+    .tip { margin: 14px 0 0; padding: 11px 15px; border-radius: 12px; background: var(--warn-wash); color: var(--warn-ink); font-size: 0.9rem; }
+
+    footer { margin: 54px 0 0; padding: 22px 0 40px; border-top: 1px solid var(--line); color: var(--ink3); font-size: 0.88rem; }
+    footer .row { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 8px; }
+    footer a { color: var(--ink2); text-decoration: none; }
+    footer a:hover { color: var(--ink); text-decoration: underline; }
+
+    @media (max-width: 760px) {
+      .install, .cards { grid-template-columns: 1fr; }
+      ol.steps { grid-template-columns: 1fr; }
+      header a.plain { display: none; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <h1>BSB-Mesh</h1>
-    <p class="lead">Decentralized, post-quantum video segment skipper for Bilibili &amp; YouTube.<br>去中心化、抗量子签名的视频片段跳过浏览器扩展（支持 Bilibili 与 YouTube）。</p>
+<div class="wrap">
+  <header>
+    <img src="assets/icon-128.png" alt="">
+    <span class="name">bsb-mesh</span>
+    <span class="gap"></span>
+    <a class="plain" href="#manual"><span class="zh">离线安装</span><span class="en">Manual install</span></a>
+    <a class="plain" href="./privacy.html"><span class="zh">隐私政策</span><span class="en">Privacy</span></a>
+    <a class="plain" href="https://github.com/MUMU-DADA/bsb-mesh-extension" rel="noopener">GitHub</a>
+    <button class="lang" id="lang" type="button" aria-label="Language / 语言">English</button>
+  </header>
 
-    <div class="grid">
-      <div class="card">
-        <h2>Decentralized Mesh / 去中心化网络</h2>
-        <p>Connects to verifiable bsb-mesh nodes with automatic failover and zero single-server lock-in.</p>
+  <div class="hero">
+    <h1>
+      <span class="zh">跳过 B 站和 YouTube 视频里的赞助广告</span>
+      <span class="en">Skip the sponsor reads inside Bilibili and YouTube videos</span>
+    </h1>
+    <p class="lead">
+      <span class="zh">哪一段是广告、片头、废话，由看过的人一起标出来；你看的时候自动跳过。免费、开源，不用注册，数据放在一个没有中心服务器的网络上。</span>
+      <span class="en">People who watched a video mark its sponsor reads, intros and filler; when you watch it, they are skipped. Free, open source, no account, and the data lives on a network without a central server.</span>
+    </p>
+
+    <div class="install" id="install">
+      <div class="opt" data-browser="chrome">
+        <h2>Chrome <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h2>
+        <p>
+          <span class="zh">从 Chrome 应用商店安装，之后自动更新。Brave、Vivaldi 等基于 Chromium 的浏览器也用这个。</span>
+          <span class="en">From the Chrome Web Store, with automatic updates. Also for Brave, Vivaldi and other Chromium browsers.</span>
+        </p>
+        <span class="state"><span class="zh">商店审核中，通过后这里会换成安装按钮</span><span class="en">In review at the store: the button comes when it has passed</span></span>
+        <a class="btn primary" data-go="chromeStore" href="#manual" rel="noopener">
+          <span class="zh" data-ready="添加到 Chrome" data-waiting="先用离线安装包">先用离线安装包</span>
+          <span class="en" data-ready="Add to Chrome" data-waiting="Use the package for now">Use the package for now</span>
+        </a>
+        <span class="more"><a href="#manual" data-tab="chromium"><span class="zh">打不开商店？用离线安装包</span><span class="en">Store out of reach? Install the package</span></a></span>
       </div>
-      <div class="card">
-        <h2>Local-First Cryptography / 本地密钥</h2>
-        <p>Suite-1 (Ed25519 + ML-DSA-44) signing keys stay strictly in your browser.</p>
+
+      <div class="opt" data-browser="edge">
+        <h2>Microsoft Edge <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h2>
+        <p>
+          <span class="zh">从 Edge 加载项商店安装，之后自动更新。</span>
+          <span class="en">From the Edge Add-ons store, with automatic updates.</span>
+        </p>
+        <span class="state"><span class="zh">商店审核中，通过后这里会换成安装按钮</span><span class="en">In review at the store: the button comes when it has passed</span></span>
+        <a class="btn primary" data-go="edgeStore" data-tab="chromium" href="#manual" rel="noopener">
+          <span class="zh" data-ready="从 Edge 加载项安装" data-waiting="先用离线安装包">先用离线安装包</span>
+          <span class="en" data-ready="Get it for Edge" data-waiting="Use the package for now">Use the package for now</span>
+        </a>
+        <span class="more" data-while-waiting="edgeStore"><a data-go="chromeStore" href="#manual" rel="noopener"><span class="zh">也可以从 Chrome 应用商店安装</span><span class="en">Or install it from the Chrome Web Store</span></a></span>
       </div>
-      <div class="card">
-        <h2>Privacy by Design / 隐私保护</h2>
-        <p>SHA-256 hash-prefix queries, minimal permissions (<code>storage</code> only), zero ads or tracking.</p>
+
+      <div class="opt" data-browser="firefox">
+        <h2>Firefox <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h2>
+        <p>
+          <span class="zh">从 Firefox 附加组件商店安装，之后自动更新。需要 Firefox 140 或更新的版本。</span>
+          <span class="en">From Firefox Add-ons, with automatic updates. Needs Firefox 140 or newer.</span>
+        </p>
+        <span class="state"><span class="zh">商店审核中，通过后这里会换成安装按钮</span><span class="en">In review at the store: the button comes when it has passed</span></span>
+        <a class="btn primary" data-go="firefoxStore" data-tab="firefox" href="#manual" rel="noopener">
+          <span class="zh" data-ready="添加到 Firefox" data-waiting="先临时加载试用">先临时加载试用</span>
+          <span class="en" data-ready="Add to Firefox" data-waiting="Try it as a temporary add-on">Try it as a temporary add-on</span>
+        </a>
+        <span class="more" data-while-waiting="firefoxStore"><a href="#manual" data-tab="firefox"><span class="zh">临时加载的步骤在下面</span><span class="en">The steps for that are below</span></a></span>
       </div>
     </div>
 
-    <div class="links">
-      <a class="btn primary" href="https://github.com/MUMU-DADA/bsb-mesh-extension">GitHub Repository</a>
-      <a class="btn" href="./privacy.html">Privacy Policy / 隐私政策</a>
-      <a class="btn" href="https://github.com/MUMU-DADA/bsb-mesh">bsb-mesh Server &amp; Protocol</a>
+    <p class="note-mobile">
+      <span class="zh">这是给电脑上的浏览器用的扩展。请在电脑上用 Chrome、Edge 或 Firefox 打开这个页面。</span>
+      <span class="en">This is an extension for desktop browsers. Please open this page in Chrome, Edge or Firefox on a computer.</span>
+    </p>
+
+    <div class="shot">
+      <img class="zh" src="assets/shot-skip-zh.webp" width="1120" height="700" alt="播放器里的效果：进度条上标出片段，跳过后可以撤销；弹窗里显示这个视频的片段和累计节省的时间">
+      <img class="en" src="assets/shot-skip-en.webp" width="1120" height="700" alt="In the player: segments marked on the progress bar, a skip that can be undone; the popup shows this video's segments and the time saved">
+    </div>
+  </div>
+
+  <section>
+    <h2><span class="zh">装上之后</span><span class="en">Once it is installed</span></h2>
+    <p class="sub"><span class="zh">打开视频就生效，不需要设置。</span><span class="en">It works as soon as you open a video. Nothing to set up.</span></p>
+    <div class="cards">
+      <div class="card">
+        <div class="dots"><i style="background:#00d400"></i><i style="background:#ffff00"></i><i style="background:#00ffff"></i></div>
+        <h3><span class="zh">自动跳过，随时撤销</span><span class="en">Skips by itself, and you can undo</span></h3>
+        <p>
+          <span class="zh">赞助广告、片头片尾、互动提醒等十几种片段，每种都可以单独设成自动跳过、提示后跳过、只在进度条上标出，或者不管。</span>
+          <span class="en">Sponsor reads, intros, outros, reminders and a dozen more kinds: each can be skipped by itself, offered for skipping, only shown on the progress bar, or left alone.</span>
+        </p>
+      </div>
+      <div class="card">
+        <div class="dots"><i style="background:#338ced"></i><i style="background:#fbb315"></i></div>
+        <h3><span class="zh">大家一起标注</span><span class="en">Marked by its users</span></h3>
+        <p>
+          <span class="zh">看到没标的广告，在播放器里就能标出来；标错的可以踩下去。不用注册账号，身份是一把只存在你浏览器里的密钥。</span>
+          <span class="en">Mark an unmarked sponsor read right in the player, and vote down a wrong one. There is no account: your identity is a key that stays in your browser.</span>
+        </p>
+      </div>
+      <div class="card">
+        <div class="dots"><i style="background:#1f9d4a"></i><i style="background:#7d8490"></i></div>
+        <h3><span class="zh">不知道你在看什么</span><span class="en">It does not know what you watch</span></h3>
+        <p>
+          <span class="zh">查询时只发送视频编号哈希的前几位，节点分不出是哪个视频。扩展只申请“存储”一项权限，没有广告，没有统计。<a href="./privacy.html">隐私政策</a>里逐条列出了它发送的每一种请求。</span>
+          <span class="en">A lookup sends only the first characters of a hash of the video ID, so a node cannot tell which video it is. The extension asks for one permission (storage), and has no ads or analytics. The <a href="./privacy.html">privacy policy</a> lists every request it makes.</span>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section id="manual">
+    <h2><span class="zh">离线安装</span><span class="en">Manual install</span></h2>
+    <p class="sub">
+      <span class="zh">打不开商店，或者你的浏览器那家商店还在审核时用。安装包和提交给商店的是同一份。</span>
+      <span class="en">For when a store is out of reach, or still reviewing. The package is the same one the stores get.</span>
+    </p>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-how="chromium" aria-selected="true">Chrome / Edge</button>
+      <button type="button" role="tab" data-how="firefox" aria-selected="false">Firefox</button>
     </div>
 
-    <footer>
-      Open source under BSD 3-Clause License · Contact: <a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a>
-    </footer>
-  </main>
+    <div class="how on" data-how="chromium">
+      <div class="get">
+        <a class="btn primary" data-mirror="mirrorChrome" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener">
+          <span class="zh" data-mirrored="下载安装包（国内加速）" data-plain="到 GitHub 下载安装包">到 GitHub 下载安装包</span>
+          <span class="en" data-mirrored="Download the package (mirror)" data-plain="Get the package from GitHub">Get the package from GitHub</span>
+        </a>
+        <a class="btn" data-only-mirrored="mirrorChrome" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener" hidden>GitHub</a>
+        <span class="file"><span class="zh">文件名：</span><span class="en">File: </span><code>bsb-mesh-extension-<span class="zh">版本号</span><span class="en">version</span>-chrome.zip</code></span>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3><span class="zh">解压</span><span class="en">Unpack it</span></h3>
+          <p>
+            <span class="zh">把压缩包解压到一个以后不会删、不会挪的文件夹。浏览器每次启动都从这个文件夹读取扩展。</span>
+            <span class="en">Unpack the archive into a folder you will not delete or move: the browser reads the extension from there every time it starts.</span>
+          </p>
+          <div class="mock"><div class="folder"><span class="zip"></span><span>…-chrome.zip</span><span class="arrow">→</span><span class="ico"></span><span>bsb-mesh-extension</span></div></div>
+        </li>
+        <li>
+          <h3><span class="zh">打开扩展页，开启开发者模式</span><span class="en">Open the extensions page, switch on Developer mode</span></h3>
+          <p>
+            <span class="zh">在地址栏输入 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>），打开页面上的「开发者模式」开关。</span>
+            <span class="en">Type <code>chrome://extensions</code> into the address bar (<code>edge://extensions</code> in Edge) and switch on “Developer mode” on that page.</span>
+          </p>
+          <div class="mock"><div class="bar"><span class="url">chrome://extensions</span><span class="switch"><span class="zh">开发者模式</span><span class="en">Developer mode</span><i></i></span></div></div>
+        </li>
+        <li>
+          <h3><span class="zh">加载解压出来的文件夹</span><span class="en">Load the unpacked folder</span></h3>
+          <p>
+            <span class="zh">点「加载未打包的扩展程序」（旧版本叫「加载已解压的扩展程序」），选中第 1 步的文件夹。Edge 里按钮的叫法略有不同。</span>
+            <span class="en">Click “Load unpacked” and pick the folder from step 1. Edge names the button slightly differently.</span>
+          </p>
+          <div class="mock"><div class="bar"><span class="chip hot"><span class="zh">加载未打包的扩展程序</span><span class="en">Load unpacked</span></span><span class="chip"><span class="zh">打包扩展程序</span><span class="en">Pack extension</span></span><span class="chip"><span class="zh">更新</span><span class="en">Update</span></span></div></div>
+        </li>
+        <li>
+          <h3><span class="zh">完成</span><span class="en">Done</span></h3>
+          <p>
+            <span class="zh">扩展出现在列表里就装好了。点工具栏上的拼图图标可以把它固定出来。打开一个视频试试。</span>
+            <span class="en">When the extension shows in the list, it is installed. The puzzle icon in the toolbar lets you pin it. Open a video to try it.</span>
+          </p>
+          <div class="mock"><div class="bar"><span class="tile"></span><span style="color:var(--ink)">bsb-mesh</span><span class="switch" style="margin-left:auto"><i></i></span></div></div>
+        </li>
+      </ol>
+      <p class="tip">
+        <span class="zh">这样装的扩展不会自动更新：出了新版本，下载新的安装包解压到同一个文件夹，再到扩展页点一下「更新」。从商店安装的会自己更新。</span>
+        <span class="en">An extension installed this way does not update itself: for a new version, unpack the new package into the same folder and click “Update” on the extensions page. A copy from a store updates by itself.</span>
+      </p>
+    </div>
+
+    <div class="how" data-how="firefox">
+      <div class="get">
+        <a class="btn primary" data-mirror="mirrorFirefox" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener">
+          <span class="zh" data-mirrored="下载安装包（国内加速）" data-plain="到 GitHub 下载安装包">到 GitHub 下载安装包</span>
+          <span class="en" data-mirrored="Download the package (mirror)" data-plain="Get the package from GitHub">Get the package from GitHub</span>
+        </a>
+        <a class="btn" data-only-mirrored="mirrorFirefox" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener" hidden>GitHub</a>
+        <span class="file"><span class="zh">文件名：</span><span class="en">File: </span><code>bsb-mesh-extension-<span class="zh">版本号</span><span class="en">version</span>-firefox.zip</code></span>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3><span class="zh">打开调试页</span><span class="en">Open the debugging page</span></h3>
+          <p>
+            <span class="zh">在地址栏输入 <code>about:debugging#/runtime/this-firefox</code>。</span>
+            <span class="en">Type <code>about:debugging#/runtime/this-firefox</code> into the address bar.</span>
+          </p>
+          <div class="mock"><div class="bar"><span class="url">about:debugging#/runtime/this-firefox</span></div></div>
+        </li>
+        <li>
+          <h3><span class="zh">临时载入</span><span class="en">Load it temporarily</span></h3>
+          <p>
+            <span class="zh">点「临时载入附加组件…」（Load Temporary Add-on…），直接选中下载的 zip 文件，不用解压。</span>
+            <span class="en">Click “Load Temporary Add-on…” and pick the downloaded zip file as it is. No unpacking.</span>
+          </p>
+          <div class="mock"><div class="bar"><span class="chip hot"><span class="zh">临时载入附加组件…</span><span class="en">Load Temporary Add-on…</span></span><span class="zip"></span><span>…-firefox.zip</span></div></div>
+        </li>
+      </ol>
+      <p class="tip">
+        <span class="zh">Firefox 正式版只允许这样临时加载没有经过商店签名的扩展：关掉 Firefox 后它就没了，下次要再加载一遍，标注用的身份也要重新导入（先在“设置 → 身份”里把密钥存成文件）。等商店审核通过，上面会换成正式的安装按钮。</span>
+        <span class="en">Release versions of Firefox only load an add-on that a store has not signed in this temporary way: it is gone when Firefox closes and has to be loaded again, and your identity has to be imported again (save its key as a file first, in Options → Identity). Once the store has approved it, a proper install button appears above.</span>
+      </p>
+    </div>
+
+    <p class="sub" style="margin-top:18px;font-size:0.9rem">
+      <span class="zh">每个发布版本都附带 <code>SHA256SUMS.txt</code> 和构建来源证明，可以核对下载到的文件；见 <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases" rel="noopener">GitHub 上的发布页</a>。</span>
+      <span class="en">Every release comes with <code>SHA256SUMS.txt</code> and a build provenance attestation to check your download against; see the <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases" rel="noopener">releases on GitHub</a>.</span>
+    </p>
+  </section>
+
+  <footer>
+    <div class="row">
+      <a href="./privacy.html"><span class="zh">隐私政策</span><span class="en">Privacy policy</span></a>
+      <a href="https://github.com/MUMU-DADA/bsb-mesh-extension" rel="noopener"><span class="zh">扩展源代码</span><span class="en">Source of the extension</span></a>
+      <a href="https://github.com/MUMU-DADA/bsb-mesh" rel="noopener"><span class="zh">bsb-mesh 网络与节点程序</span><span class="en">The bsb-mesh network and node software</span></a>
+      <a href="mailto:dev@mumudada.xyz">dev@mumudada.xyz</a>
+    </div>
+    <div>
+      <span class="zh">以 BSD 3-Clause 许可证开源。与哔哩哔哩、YouTube 没有关联。</span>
+      <span class="en">Open source under the BSD 3-Clause License. Not affiliated with Bilibili or YouTube.</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  // ---------------------------------------------------------------------------------------------
+  // Where each button leads. Fill a value in when the thing exists; while it is empty the page
+  // says "in review" for that store and offers the package instead.
+  var LINKS = {
+    chromeStore: 'https://chromewebstore.google.com/detail/jaampimpapgpnjllkpgkhiijljjecimd',
+    edgeStore: '',     // the listing's address at microsoftedge.microsoft.com, once it is live
+    firefoxStore: '',  // the listing's address at addons.mozilla.org, once it is live
+    // A faster copy of the newest packages for visitors who reach GitHub badly: the full address
+    // of each file (one that always leads to the newest release). Empty: only GitHub is offered.
+    mirrorChrome: '',
+    mirrorFirefox: ''
+  };
+  // ---------------------------------------------------------------------------------------------
+
+  var root = document.documentElement;
+  var each = function (sel, fn, from) {
+    Array.prototype.forEach.call((from || document).querySelectorAll(sel), fn);
+  };
+
+  // --- language: the visitor's, unless they chose otherwise before
+  var saved = null;
+  try { saved = localStorage.getItem('bsb-mesh-lang'); } catch (e) { /* storage may be closed */ }
+  var fromUrl = /[?&]lang=(zh|en)\b/.exec(location.search);
+  var lang = (fromUrl && fromUrl[1]) || (saved === 'zh' || saved === 'en' ? saved : null) ||
+    (/^zh\b/i.test(navigator.language || '') ? 'zh' : 'en');
+  var langButton = document.getElementById('lang');
+  var setLang = function (next) {
+    lang = next;
+    root.setAttribute('data-lang', next);
+    root.setAttribute('lang', next === 'zh' ? 'zh-CN' : 'en');
+    langButton.textContent = next === 'zh' ? 'English' : '中文';
+    document.title = next === 'zh'
+      ? 'bsb-mesh · 跳过 B 站与 YouTube 视频里的赞助广告'
+      : 'bsb-mesh · Skip sponsor reads on Bilibili and YouTube';
+  };
+  setLang(lang);
+  langButton.addEventListener('click', function () {
+    setLang(lang === 'zh' ? 'en' : 'zh');
+    try { localStorage.setItem('bsb-mesh-lang', lang); } catch (e) { /* see above */ }
+  });
+
+  // --- which browser is this
+  var ua = navigator.userAgent || '';
+  var mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  var browser = /Edg\//.test(ua) ? 'edge' : /Firefox\//.test(ua) ? 'firefox' : /Chrome\//.test(ua) ? 'chrome' : 'other';
+  if (mobile) root.setAttribute('data-device', 'mobile');
+  each('.opt', function (opt) {
+    if (!mobile && opt.getAttribute('data-browser') === browser) opt.classList.add('mine');
+  });
+
+  // --- the steps: one browser family at a time
+  var showTab = function (how) {
+    each('.tabs button', function (b) { b.setAttribute('aria-selected', String(b.getAttribute('data-how') === how)); });
+    each('.how', function (h) { h.classList.toggle('on', h.getAttribute('data-how') === how); });
+  };
+  showTab(browser === 'firefox' ? 'firefox' : 'chromium');
+  each('.tabs button', function (b) {
+    b.addEventListener('click', function () { showTab(b.getAttribute('data-how')); });
+  });
+
+  // --- the buttons: to the store when it has the extension, to the package while it has not
+  each('a[data-go]', function (a) {
+    var url = LINKS[a.getAttribute('data-go')];
+    var card = a.parentElement.classList.contains('opt') ? a.parentElement : null;
+    if (url) {
+      a.href = url;
+      a.target = '_blank';
+      a.removeAttribute('data-tab');
+    } else if (card) {
+      card.classList.add('waiting');
+    } else {
+      // (A side link to a store that is not there: nothing to offer.)
+      a.parentElement.hidden = true;
+    }
+    each('[data-ready]', function (label) {
+      label.textContent = label.getAttribute(url ? 'data-ready' : 'data-waiting');
+    }, a);
+  });
+  // (The hint about another store is for as long as the card's own store has not got it.)
+  each('[data-while-waiting]', function (more) {
+    if (LINKS[more.getAttribute('data-while-waiting')]) more.hidden = true;
+  });
+  each('a[data-mirror]', function (a) {
+    var url = LINKS[a.getAttribute('data-mirror')];
+    if (url) a.href = url;
+    each('[data-plain]', function (label) {
+      label.textContent = label.getAttribute(url ? 'data-mirrored' : 'data-plain');
+    }, a);
+  });
+  each('a[data-only-mirrored]', function (a) {
+    a.hidden = !LINKS[a.getAttribute('data-only-mirrored')];
+  });
+  each('a[data-tab]', function (a) {
+    a.addEventListener('click', function () { showTab(a.getAttribute('data-tab')); });
+  });
+})();
+</script>
 </body>
 </html>

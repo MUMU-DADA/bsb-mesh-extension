@@ -91,3 +91,29 @@ describe('site adapters & registry', () => {
     expect(registry.matchUrl(new URL('https://example.com/watch?v=123'))).toBeUndefined();
   });
 });
+
+describe('when a Bilibili page may be touched', () => {
+  // Stand-ins for the two things the rule looks at: the page, and the element a node would go into.
+  const page = (marked: boolean, readyState: string) =>
+    ({ readyState, querySelector: () => (marked ? {} : null) }) as unknown as Document;
+  const inside = (marked: boolean) => ({ closest: () => (marked ? {} : null) }) as unknown as Element;
+
+  it('at once where no server-made part is waiting to be taken over', () => {
+    const adapter = createDefaultSiteRegistry().matchUrl(new URL('https://www.bilibili.com/'))!;
+    expect(adapter.pageCanBeTouched?.(page(false, 'loading'))).toBe(true);
+    // Another part of the page is still waiting, the one asked about is not.
+    expect(adapter.pageCanBeTouched?.(page(true, 'loading'), inside(false))).toBe(true);
+  });
+
+  it('not while the part around the element is still waiting, also right after the page has loaded', () => {
+    const adapter = createDefaultSiteRegistry().matchUrl(new URL('https://www.bilibili.com/'))!;
+    expect(adapter.pageCanBeTouched?.(page(true, 'loading'), inside(true))).toBe(false);
+    expect(adapter.pageCanBeTouched?.(page(true, 'interactive'))).toBe(false);
+    expect(adapter.pageCanBeTouched?.(page(true, 'complete'), inside(true))).toBe(false);
+  });
+
+  it('YouTube pages have no such wait', () => {
+    const adapter = createDefaultSiteRegistry().matchUrl(new URL('https://www.youtube.com/'))!;
+    expect(adapter.pageCanBeTouched).toBeUndefined();
+  });
+});

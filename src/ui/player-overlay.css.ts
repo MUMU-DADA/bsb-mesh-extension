@@ -213,6 +213,16 @@ button {
   padding-right: 12px;
 }
 
+/* The label for the whole video steps aside by itself (and stays while it has the keyboard). */
+.pill.whole {
+  transition: opacity 0.35s ease;
+}
+
+.pill.whole.quiet:not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .pill .ib {
   min-width: 26px;
   height: 26px;

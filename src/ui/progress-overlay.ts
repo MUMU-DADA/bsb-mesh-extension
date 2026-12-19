@@ -151,6 +151,11 @@ export function syncNetDurationBadge(
   badge.title = tip;
 }
 
+/** Is the net duration (still) shown next to this duration? */
+export function hasNetDurationBadge(durationEl: HTMLElement | null): boolean {
+  return Boolean(durationEl?.parentElement?.querySelector(`#${NET_DURATION_ID}`));
+}
+
 export function clearNetDurationBadge(durationEl: HTMLElement | null): void {
   durationEl?.parentElement?.querySelector(`#${NET_DURATION_ID}`)?.remove();
 }

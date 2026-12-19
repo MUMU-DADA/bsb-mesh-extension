@@ -1,5 +1,5 @@
 import type { MediaContext, SegmentCategory } from '../../core/types';
-import type { ChannelInfo, PlayableVideoElement, SiteAdapter } from '../adapter';
+import type { ChannelInfo, NotePlace, PlayableVideoElement, SiteAdapter } from '../adapter';
 
 /** Mirrors YOUTUBE_CATEGORIES in bsb-mesh/src/sites.rs. */
 export const YOUTUBE_CATEGORIES: readonly SegmentCategory[] = [
@@ -130,6 +130,21 @@ export class YouTubeAdapter implements SiteAdapter {
       doc.querySelector<HTMLElement>('#movie_player .ytp-time-duration') ??
       doc.querySelector<HTMLElement>('ytmusic-player-bar .time-info')
     );
+  }
+
+  readonly coverLinkSelector = 'a[href*="/watch?v="], a[href*="/shorts/"]';
+  // (The top left corner is where YouTube puts "New" and "LIVE", the bottom right one the length.)
+  readonly coverCorner = 'bottom-left' as const;
+
+  videoIdOfLink(url: URL): string | null {
+    return this.extractMediaContext(url)?.videoId ?? null;
+  }
+
+  findNotePlace(doc: Document): NotePlace | null {
+    if (window.location.pathname !== '/watch') return null;
+    // Above the title, under the player.
+    const box = doc.querySelector<HTMLElement>('ytd-watch-metadata #above-the-fold');
+    return box && box.getClientRects().length > 0 ? { parent: box, as: 'row' } : null;
   }
 
   findPlayerContainer(doc: Document): HTMLElement | null {

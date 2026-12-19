@@ -26,7 +26,9 @@ import {
   type AnnouncementState,
 } from '../core/announcements';
 import { decodeAvatar, isNoAvatar, NO_AVATAR } from '../core/avatar';
-import { setClientMarkAllowed } from '../core/client-mark';
+import { learnInstallType, setClientMarkAllowed } from '../core/client-mark';
+import { labelToShow, MAX_LABEL_IDS_PER_ASK } from '../core/cover-labels';
+import { hashPrefixLengthFor, videoIdHashPrefix } from '../core/hash';
 import { MAINNET_PROFILE } from '../core/networks';
 import { hasHostAccess, isFirefoxFamily, maySendTechnicalData } from '../core/platform';
 import { getMessages, type MessageCatalog } from '../i18n';
@@ -63,11 +65,13 @@ import {
   fetchNodeRoots,
   fetchSegmentsByHash,
   fetchUserInfoByKeyId,
+  fetchWholeLabelsByPrefix,
   postMeshEvents,
   postMeshProfiles,
   postMeshStatements,
   reportSkippedSegment,
 } from '../mesh/protocol';
+import { powIsBearable, waitOf, whatNow, type NextStep } from '../mesh/refusal';
 import {
   applyNetworkSnapshot,
   createSeedNodeRecord,
@@ -95,6 +99,7 @@ import type {
   MeshStatusResponse,
   NativeIdentityResponse,
   SubmitSegmentsResponse,
+  VideoLabelsResponse,
   VoteSegmentResponse,
 } from '../messaging/protocol';
 import { answerWith, askTab } from '../messaging/channel';
@@ -137,6 +142,7 @@ const PAGE_SCRIPT_MESSAGES: ReadonlySet<ExtensionRequest['type']> = new Set([
   'SAVE_SETTINGS',
   'RECORD_LOCAL_SKIP',
   'FETCH_SEGMENTS',
+  'FETCH_VIDEO_LABELS',
   'FETCH_LOCK_REASONS',
   'SUBMIT_SEGMENTS',
   'VOTE_SEGMENT',
@@ -148,6 +154,20 @@ interface CachedSegmentPayload {
   expiresAt: number;
   response: FetchSegmentsResponse;
 }
+
+/** The labels for whole videos of one group of videos (`service|prefix`), as a node gave them. */
+interface CachedLabelGroup {
+  expiresAt: number;
+  byVideo: Record<string, SegmentCategory[]>;
+}
+
+/** Such a label changes seldom, and a list is looked at again and again: kept for half an hour. */
+const LABEL_GROUP_TTL_MS = 30 * 60_000;
+const LABEL_GROUP_CACHE_MAX_ENTRIES = 4_000;
+/** A list shows dozens of covers at once: this many of their groups are asked for at a time. */
+const LABEL_ASKS_AT_ONCE = 6;
+const labelGroupCache = new Map<string, CachedLabelGroup>();
+const labelGroupsInFlight = new Map<string, Promise<Record<string, SegmentCategory[]> | null>>();
 
 const segmentCache = new Map<string, CachedSegmentPayload>();
 const inFlightSegmentQueries = new Map<string, Promise<FetchSegmentsResponse>>();
@@ -170,6 +190,23 @@ async function loadSettings(): Promise<ExtensionSettings> {
 }
 
 /** The texts of the user's language, for what the worker has to say when something fails. */
+/**
+ * A node's "no" in the user's words, when it is one this extension knows (`mesh/refusal.ts`):
+ * too fast, the day used up, the node busy. `null`: say what the node said.
+ */
+function refusalText(t: MessageCatalog, step: NextStep): string | null {
+  return step.kind ? t.errors.refused[step.kind](t.errors.wait(waitOf(step.retryAfterSecs))) : null;
+}
+
+/** What to say after a write failed at one node, and whether to leave the other nodes alone. */
+function afterFailure(t: MessageCatalog, err: unknown): { say: string; stop: boolean } {
+  const step = whatNow(err);
+  return {
+    say: refusalText(t, step) ?? (err instanceof Error ? err.message : String(err)),
+    stop: step.stop,
+  };
+}
+
 async function texts(): Promise<MessageCatalog> {
   return getMessages((await loadSettings()).locale);
 }
@@ -800,6 +837,129 @@ function invalidateVideoCache(service: string, videoId: string): void {
       segmentCache.delete(key);
     }
   }
+  // (The user may just have given the video a label for the whole of it, or voted on one.)
+  void videoIdHashPrefix(videoId, hashPrefixLengthFor(service as ServiceName)).then(({ prefix: p }) =>
+    labelGroupCache.delete(`${service}|${p}`),
+  );
+}
+
+/**
+ * The labels for whole videos of the covers a page shows. Each video is asked about by the first
+ * characters of its hash, one group at a time and a few groups at once; what a node said is kept,
+ * so a list that is scrolled back and forth asks once.
+ */
+async function handleFetchVideoLabels(
+  msg: Extract<ExtensionRequest, { type: 'FETCH_VIDEO_LABELS' }>,
+): Promise<VideoLabelsResponse> {
+  const ids = [
+    ...new Set(
+      (Array.isArray(msg.videoIds) ? msg.videoIds : []).filter(
+        (id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 64,
+      ),
+    ),
+  ].slice(0, MAX_LABEL_IDS_PER_ASK);
+  const settings = await loadSettings();
+  if (
+    ids.length === 0 ||
+    !settings.enabled ||
+    !settings.showCoverLabels ||
+    settings.enabledSites[msg.service] === false
+  ) {
+    return { ok: true, labels: {} };
+  }
+
+  const groups = new Map<string, string[]>();
+  for (const id of ids) {
+    const { prefix } = await videoIdHashPrefix(id, hashPrefixLengthFor(msg.service));
+    groups.set(prefix, [...(groups.get(prefix) ?? []), id]);
+  }
+
+  const labels: Record<string, SegmentCategory | null> = {};
+  const answerFor = (prefix: string, byVideo: Record<string, SegmentCategory[]>) => {
+    for (const id of groups.get(prefix) ?? []) {
+      labels[id] = labelToShow(byVideo[id], settings.categoryBehaviors);
+    }
+  };
+  const toAsk: string[] = [];
+  const now = Date.now();
+  for (const prefix of groups.keys()) {
+    const kept = labelGroupCache.get(`${msg.service}|${prefix}`);
+    if (kept && kept.expiresAt > now) answerFor(prefix, kept.byVideo);
+    else toAsk.push(prefix);
+  }
+  if (toAsk.length === 0) {
+    return { ok: true, labels };
+  }
+
+  let pool = await loadPool(settings);
+  refreshListingIfOld(pool);
+  let ranked = rank(pool, settings, msg.service, 'read');
+  if (ranked.length === 0) {
+    pool = await refreshNodeListing();
+    ranked = rank(pool, settings, msg.service, 'read');
+  }
+  const nodes = ranked.slice(0, 2);
+  if (nodes.length === 0) {
+    return { ok: Object.keys(labels).length > 0, labels, error: (await texts()).errors.noNode };
+  }
+
+  // What happened to each node during this round: written to the list of nodes once at the end,
+  // not once for every cover.
+  const answered = new Map<string, number>();
+  const failed = new Set<string>();
+  const askGroup = async (prefix: string): Promise<Record<string, SegmentCategory[]> | null> => {
+    const key = `${msg.service}|${prefix}`;
+    const running = labelGroupsInFlight.get(key);
+    if (running) return running;
+    const task = (async () => {
+      for (const node of nodes) {
+        // (A node that just failed is not waited for again by every other cover of the page.)
+        if (failed.has(node.url)) continue;
+        try {
+          const res = await fetchWholeLabelsByPrefix(node.url, msg.service, prefix, {
+            timeoutMs: 6_000,
+          });
+          answered.set(node.url, res.rttMs);
+          if (labelGroupCache.size >= LABEL_GROUP_CACHE_MAX_ENTRIES) {
+            const oldest = labelGroupCache.keys().next().value;
+            if (oldest) labelGroupCache.delete(oldest);
+          }
+          labelGroupCache.set(key, {
+            expiresAt: Date.now() + LABEL_GROUP_TTL_MS,
+            byVideo: res.labels,
+          });
+          return res.labels;
+        } catch {
+          failed.add(node.url);
+        }
+      }
+      return null;
+    })();
+    labelGroupsInFlight.set(key, task);
+    try {
+      return await task;
+    } finally {
+      labelGroupsInFlight.delete(key);
+    }
+  };
+
+  let next = 0;
+  const worker = async () => {
+    while (next < toAsk.length) {
+      const prefix = toAsk[next]!;
+      next += 1;
+      const byVideo = await askGroup(prefix);
+      if (byVideo) answerFor(prefix, byVideo);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LABEL_ASKS_AT_ONCE, toAsk.length) }, worker));
+
+  for (const node of nodes) {
+    const rtt = answered.get(node.url);
+    if (rtt !== undefined) void updateNodeInPool(recordNodeSuccess(node, rtt));
+    else if (failed.has(node.url)) void updateNodeInPool(recordNodeFailure(node));
+  }
+  return { ok: true, labels };
 }
 
 async function handleFetchSegments(
@@ -963,38 +1123,49 @@ async function handleSubmitSegments(
     };
   }
 
-  const targetPowBits = Math.max(
-    DEFAULT_SUBMIT_POW_BITS,
-    targets[0]!.submitPowBits ?? DEFAULT_SUBMIT_POW_BITS,
-  );
+  const t = await texts();
+  // A node that asks for far more work than usual is not written to (`MAX_EXTRA_POW_BITS`).
+  const bearable = targets.filter((n) => powIsBearable(n.submitPowBits, DEFAULT_SUBMIT_POW_BITS));
+  if (bearable.length === 0) {
+    return { ok: false, eventIds: [], accepted: 0, duplicates: 0, error: t.errors.powTooHigh };
+  }
   const nowMs = Date.now();
   const videoDurationMs =
     Number.isFinite(msg.videoDuration) && msg.videoDuration >= 0
       ? Math.round(msg.videoDuration * 1000)
       : 0;
 
-  const signedEvents: SignedEventV2[] = [];
-  for (let i = 0; i < msg.segments.length; i += 1) {
-    const item = msg.segments[i]!;
-    const payload: NativeSegmentSubmitPayload = {
-      video_id: msg.videoId,
-      cid: msg.usesCid ? (msg.cid ?? '') : '',
-      start_ms: Math.max(0, Math.round(item.segment[0] * 1000)),
-      end_ms: Math.max(0, Math.round(item.segment[1] * 1000)),
-      video_duration_ms: videoDurationMs,
-      category: item.category,
-      action_type: item.actionType,
-      description: (item.description ?? '').trim(),
-      service: msg.service,
-    };
-    signedEvents.push(
-      await buildSignedEventV2(kp, 'segment.submit', payload, nowMs + i, targetPowBits),
-    );
-  }
+  // Signed for the node they go to first; signed again only if a later node asks for more work.
+  let signedEvents: SignedEventV2[] = [];
+  let signedBits = -1;
+  const signFor = async (bits: number): Promise<void> => {
+    const out: SignedEventV2[] = [];
+    for (let i = 0; i < msg.segments.length; i += 1) {
+      const item = msg.segments[i]!;
+      const payload: NativeSegmentSubmitPayload = {
+        video_id: msg.videoId,
+        cid: msg.usesCid ? (msg.cid ?? '') : '',
+        start_ms: Math.max(0, Math.round(item.segment[0] * 1000)),
+        end_ms: Math.max(0, Math.round(item.segment[1] * 1000)),
+        video_duration_ms: videoDurationMs,
+        category: item.category,
+        action_type: item.actionType,
+        description: (item.description ?? '').trim(),
+        service: msg.service,
+      };
+      out.push(await buildSignedEventV2(kp, 'segment.submit', payload, nowMs + i, bits));
+    }
+    signedEvents = out;
+    signedBits = bits;
+  };
 
-  let lastError = 'Broadcast failed';
-  for (const candidate of targets) {
+  let lastError = t.errors.notTaken;
+  for (const candidate of bearable) {
     try {
+      const bits = Math.max(DEFAULT_SUBMIT_POW_BITS, candidate.submitPowBits ?? DEFAULT_SUBMIT_POW_BITS);
+      if (bits > signedBits) {
+        await signFor(bits);
+      }
       const { result } = await postMeshEvents(candidate.url, signedEvents);
       if (result.accepted > 0 || result.duplicates > 0) {
         invalidateVideoCache(msg.service, msg.videoId);
@@ -1008,9 +1179,13 @@ async function handleSubmitSegments(
           duplicates: result.duplicates,
         };
       }
-      lastError = result.errors.join('; ') || 'Event rejected by node';
+      lastError = result.errors.join('; ') || t.errors.notTaken;
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      const failed = afterFailure(t, err);
+      lastError = failed.say;
+      if (failed.stop) {
+        break;
+      }
     }
   }
   return { ok: false, eventIds: [], accepted: 0, duplicates: 0, error: lastError };
@@ -1030,9 +1205,14 @@ async function handleVoteSegment(
     return { ok: false, error: (await texts()).errors.noNode };
   }
 
+  const t = await texts();
+  const bearable = targets.filter((n) => powIsBearable(n.votePowBits, DEFAULT_VOTE_POW_BITS));
+  if (bearable.length === 0) {
+    return { ok: false, error: t.errors.powTooHigh };
+  }
   const votePowBits = Math.max(
     DEFAULT_VOTE_POW_BITS,
-    targets[0]!.votePowBits ?? DEFAULT_VOTE_POW_BITS,
+    bearable[0]!.votePowBits ?? DEFAULT_VOTE_POW_BITS,
   );
 
   let rev: number;
@@ -1051,8 +1231,8 @@ async function handleVoteSegment(
   };
   const signed = await buildSignedEventV2(kp, 'segment.vote', payload, Date.now(), votePowBits);
 
-  let lastError = 'Vote broadcast failed';
-  for (const candidate of targets) {
+  let lastError = t.errors.notTaken;
+  for (const candidate of bearable) {
     try {
       const { result } = await postMeshEvents(candidate.url, [signed]);
       if (result.accepted > 0 || result.duplicates > 0) {
@@ -1066,9 +1246,13 @@ async function handleVoteSegment(
           activeVote,
         };
       }
-      lastError = result.errors.join('; ') || 'Vote rejected by node';
+      lastError = result.errors.join('; ') || t.errors.notTaken;
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      const failed = afterFailure(t, err);
+      lastError = failed.say;
+      if (failed.stop) {
+        break;
+      }
     }
   }
   return { ok: false, error: lastError };
@@ -1177,7 +1361,11 @@ async function handleSetDisplayName(
       }
       lastError = result.errors.join('; ') || 'Profile rejected by node';
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      const failed = afterFailure(await texts(), err);
+      lastError = failed.say;
+      if (failed.stop) {
+        break;
+      }
     }
   }
   return { ok: false, error: lastError };
@@ -1246,7 +1434,11 @@ async function handleSetStatement(
       }
       lastError = result.errors?.join('; ') || t.errors.notTaken;
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      const failed = afterFailure(t, err);
+      lastError = failed.say;
+      if (failed.stop) {
+        break;
+      }
     }
   }
   return { ok: false, error: lastError };
@@ -1327,7 +1519,11 @@ async function handleDeactivateIdentity(nextKeyId?: string): Promise<BasicAction
       });
       return { ok: true };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      const failed = afterFailure(t, err);
+      lastError = failed.say;
+      if (failed.stop) {
+        break;
+      }
     }
   }
   return { ok: false, error: lastError };
@@ -1494,6 +1690,8 @@ export default defineBackground(() => {
     setClientMarkAllowed(false);
     void maySendTechnicalData().then(setClientMarkAllowed);
   }
+  // How this copy was installed, for the mark its requests carry (no permission needed).
+  void learnInstallType();
 
   browser.runtime.onInstalled.addListener(() => {
     void ensureNativeKeypair();
@@ -1564,6 +1762,7 @@ export default defineBackground(() => {
             patch.activeNetwork.networkId !== current.activeNetwork.networkId
           ) {
             segmentCache.clear();
+            labelGroupCache.clear();
             await savePool({ nodes: [], lastDiscoveryAt: 0 });
             void refreshNodeListing();
           }
@@ -1575,6 +1774,7 @@ export default defineBackground(() => {
           // The identity is not part of the settings and stays.
           const next = await saveSettings(createDefaultSettings());
           segmentCache.clear();
+          labelGroupCache.clear();
           return next;
         })();
 
@@ -1630,6 +1830,9 @@ export default defineBackground(() => {
 
       case 'FETCH_SEGMENTS':
         return handleFetchSegments(message);
+
+      case 'FETCH_VIDEO_LABELS':
+        return handleFetchVideoLabels(message);
 
       case 'FETCH_LOCK_REASONS':
         return handleFetchLockReasons(message);

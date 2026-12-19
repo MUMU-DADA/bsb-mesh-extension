@@ -1,5 +1,11 @@
 import { defineConfig } from 'wxt';
 
+// Where the build is headed: `release` for what the release workflow (or whoever packs for a shop)
+// builds with BSB_BUILD_CHANNEL=release, `dev` for everything else. A `dev` build says so in its
+// name, so that it can sit next to the shop's copy in one browser, and in the mark its requests
+// carry (src/core/client-mark.ts).
+const BUILD_CHANNEL = process.env.BSB_BUILD_CHANNEL === 'release' ? 'release' : 'dev';
+
 export default defineConfig({
   srcDir: 'src',
   outDir: 'dist',
@@ -7,7 +13,7 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     // Name and description come in the browser's language: public/_locales/<language>/messages.json.
     // (Inside the extension it is simply called bsb-mesh.)
-    name: '__MSG_extName__',
+    name: BUILD_CHANNEL === 'release' ? '__MSG_extName__' : '__MSG_extName__ (Dev)',
     short_name: '__MSG_extShortName__',
     description: '__MSG_extDescription__',
     default_locale: 'en',
@@ -40,6 +46,9 @@ export default defineConfig({
       : {}),
   }),
   vite: () => ({
+    define: {
+      __BSB_BUILD_CHANNEL__: JSON.stringify(BUILD_CHANNEL),
+    },
     esbuild: {
       jsx: 'automatic',
       jsxImportSource: 'preact',

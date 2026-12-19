@@ -66,6 +66,13 @@ export function GeneralSection({ t, settings, save }: SectionProps) {
             onChange={(on) => void save({ showFullVideoLabels: on })}
           />
         </Row>
+        <Row label={g.showCoverLabels} hint={g.showCoverLabelsHint}>
+          <Switch
+            checked={settings.showCoverLabels}
+            label={g.showCoverLabels}
+            onChange={(on) => void save({ showCoverLabels: on })}
+          />
+        </Row>
         <Row label={g.showButtons} hint={g.showButtonsHint}>
           <Switch
             checked={settings.showPlayerButtons}

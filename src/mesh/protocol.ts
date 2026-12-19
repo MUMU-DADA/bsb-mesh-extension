@@ -1,4 +1,5 @@
 import type { AvatarBody } from '../core/avatar';
+import { parseRefusal } from './refusal';
 import { clientAccept } from '../core/client-mark';
 import type { SignedStatementV1 } from '../core/statements';
 import type { SignedDisplayProfileV1, SignedEventV2 } from '../core/crypto';
@@ -7,8 +8,10 @@ import {
   hashPrefixLengthFor,
   meshLocksPath,
   meshSegmentsPath,
+  meshWholeLabelsPath,
   videoIdHashPrefix,
 } from '../core/hash';
+import { wholeLabelsOf } from '../core/cover-labels';
 import type {
   ActionType,
   HashedVideoResult,
@@ -165,6 +168,31 @@ export async function fetchSegmentsByHash(
   return { segments: filterSegmentsByCid(wanted, cid, usesCid), rttMs };
 }
 
+/**
+ * The labels for whole videos in one group of videos (`prefix`: the first characters of the hash
+ * of a video's ID), for the covers in lists. See `core/cover-labels.ts`.
+ */
+export async function fetchWholeLabelsByPrefix(
+  baseUrl: string,
+  service: ServiceName,
+  prefix: string,
+  options?: FetchOptions,
+): Promise<{ labels: Record<string, SegmentCategory[]>; rttMs: number }> {
+  const url = `${baseUrl}${meshWholeLabelsPath(service, prefix)}`;
+  const { response, rttMs } = await fetchWithTimeout(
+    url,
+    { method: 'GET', headers: { Accept: clientAccept() } },
+    options,
+  );
+  if (response.status === 404) {
+    return { labels: {}, rttMs };
+  }
+  if (!response.ok) {
+    throw await failure(response, url);
+  }
+  return { labels: wholeLabelsOf(await response.json()), rttMs };
+}
+
 /** Fetches moderator-locked categories for a video via hash-prefix lookup. */
 export async function fetchLockCategoriesByHash(
   baseUrl: string,
@@ -267,8 +295,8 @@ async function postSigned(
   }
 
   if (!response.ok) {
-    const detail = parsed?.errors?.join('; ') || text || `HTTP ${response.status}`;
-    throw new Error(detail);
+    // (`NodeRefusal` keeps what the node said about why and for how long: `mesh/refusal.ts`.)
+    throw parseRefusal(response.status, response.headers.get('Retry-After'), text);
   }
   if (!parsed) {
     throw new Error(`Malformed JSON response from ${url}`);

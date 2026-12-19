@@ -45,6 +45,15 @@ export type ExtensionRequest =
       forceRefresh?: boolean;
     }
   | {
+      /**
+       * The labels for whole videos of the covers a list shows (`core/cover-labels.ts`). Asked by
+       * hash prefix, as for playing.
+       */
+      type: 'FETCH_VIDEO_LABELS';
+      service: ServiceName;
+      videoIds: string[];
+    }
+  | {
       /** Why categories of a video are locked. Sends the full video ID, so only on the user's request. */
       type: 'FETCH_LOCK_REASONS';
       service: ServiceName;
@@ -128,6 +137,16 @@ export interface FetchSegmentsResponse {
   lockedCategories: SegmentCategory[];
   userVotes?: Record<string, 'up' | 'down'>;
   fromCache?: boolean;
+  error?: string;
+}
+
+export interface VideoLabelsResponse {
+  ok: boolean;
+  /**
+   * For each video a node could be asked about: its label for the whole video, or `null` when it
+   * has none. A video that is missing here could not be asked about (try again later).
+   */
+  labels: Record<string, SegmentCategory | null>;
   error?: string;
 }
 

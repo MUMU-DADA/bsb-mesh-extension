@@ -247,8 +247,11 @@ export function verifyHybridDomain(
 
 /**
  * Mines a proof-of-work nonce for a JCS template containing `"pow_nonce":0`.
- * Pre-splits UTF-8 prefix/suffix bytes around the nonce digits so 18-bit PoW completes
- * in ~100-250ms while periodically yielding to the event loop.
+ *
+ * What stands before the nonce (all of the record but its last few bytes) never changes, so it
+ * is hashed once and every try goes on from that state: the same hashes as hashing the whole
+ * text each time, for a fraction of the work (a record is about six SHA-256 blocks, of which
+ * only the last holds the nonce). Yields to the event loop now and then.
  */
 export async function mineCanonicalPow(
   canonicalWithZeroNonce: string,
@@ -269,9 +272,9 @@ export async function mineCanonicalPow(
     return { nonce: initialNonce, hash32, hashHex: bytesToHex(hash32) };
   }
 
-  // Reusable buffer avoids per-iteration heap allocation during PoW search.
-  const buf = new Uint8Array(prefix.length + 20 + suffix.length);
-  buf.set(prefix, 0);
+  // The state after the part that never changes, and a buffer for the part that does.
+  const fixed = sha256.create().update(prefix);
+  const tail = new Uint8Array(20 + suffix.length);
 
   let nonce = initialNonce;
   const yieldEvery = 8_192;
@@ -280,11 +283,14 @@ export async function mineCanonicalPow(
     const nonceStr = String(nonce);
     const nLen = nonceStr.length;
     for (let i = 0; i < nLen; i += 1) {
-      buf[prefix.length + i] = nonceStr.charCodeAt(i);
+      tail[i] = nonceStr.charCodeAt(i);
     }
-    buf.set(suffix, prefix.length + nLen);
+    tail.set(suffix, nLen);
 
-    const hash32 = sha256(buf.subarray(0, prefix.length + nLen + suffix.length));
+    const hash32 = fixed
+      .clone()
+      .update(tail.subarray(0, nLen + suffix.length))
+      .digest();
     if (countLeadingZeroBits(hash32) >= minPowBits) {
       return { nonce, hash32, hashHex: bytesToHex(hash32) };
     }

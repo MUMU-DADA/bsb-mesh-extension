@@ -84,7 +84,12 @@ describe('languages', () => {
 
   it('takes name and description of the manifest from those files', () => {
     const config = readFileSync(resolve(__dirname, '../wxt.config.ts'), 'utf8');
-    expect(config).toContain("name: '__MSG_extName__'");
+    // A release build carries the name as it is; any other build adds "(Dev)" to it, so that
+    // it can sit next to the shop's copy in one browser.
+    expect(config).toContain(
+      "name: BUILD_CHANNEL === 'release' ? '__MSG_extName__' : '__MSG_extName__ (Dev)'",
+    );
+    expect(config).toContain("process.env.BSB_BUILD_CHANNEL === 'release' ? 'release' : 'dev'");
     expect(config).toContain("short_name: '__MSG_extShortName__'");
     expect(config).toContain("description: '__MSG_extDescription__'");
     expect(config).toContain("default_locale: 'en'");

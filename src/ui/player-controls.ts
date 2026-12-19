@@ -25,30 +25,87 @@ export interface PlayerControlState {
   };
 }
 
-const SVG_ATTRS =
-  'style="display:block;flex-shrink:0;" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+type SvgAttrs = Record<string, string | number>;
+
+function svgEl(name: string, attrs: SvgAttrs): SVGElement {
+  const el = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attrs)) {
+    el.setAttribute(key, String(value));
+  }
+  return el;
+}
+
+/** An icon drawn with strokes in the button's own colour. Built node by node, never from text. */
+function strokedIcon(size: number, viewBox: string, shapes: readonly [string, SvgAttrs][]): SVGElement {
+  const svg = svgEl('svg', {
+    viewBox,
+    width: size,
+    height: size,
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': 1.8,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+  });
+  svg.style.display = 'block';
+  svg.style.flexShrink = '0';
+  for (const [name, attrs] of shapes) {
+    svg.appendChild(svgEl(name, attrs));
+  }
+  return svg;
+}
+
+const SOLID: SvgAttrs = { fill: 'currentColor', stroke: 'none' };
 
 /** The mark of bsb-mesh in one colour: three nodes holding one in their middle. */
-function makeMeshIconSvg(size: number): string {
-  return `<svg viewBox="1 -0.5 24 24" width="${size}" height="${size}" ${SVG_ATTRS}><path d="M13 4.5 5 18.5h16zM13 4.5v9.3M5 18.5l8-4.7 8 4.7" stroke-width="1.5" opacity="0.6"/><circle cx="13" cy="4.5" r="2.3" fill="currentColor" stroke="none"/><circle cx="5" cy="18.5" r="2.3" fill="currentColor" stroke="none"/><circle cx="21" cy="18.5" r="2.3" fill="currentColor" stroke="none"/><circle cx="13" cy="13.8" r="2" fill="currentColor" stroke="none"/></svg>`;
+function makeMeshIcon(size: number): SVGElement {
+  return strokedIcon(size, '1 -0.5 24 24', [
+    ['path', { d: 'M13 4.5 5 18.5h16zM13 4.5v9.3M5 18.5l8-4.7 8 4.7', 'stroke-width': 1.5, opacity: 0.6 }],
+    ['circle', { cx: 13, cy: 4.5, r: 2.3, ...SOLID }],
+    ['circle', { cx: 5, cy: 18.5, r: 2.3, ...SOLID }],
+    ['circle', { cx: 21, cy: 18.5, r: 2.3, ...SOLID }],
+    ['circle', { cx: 13, cy: 13.8, r: 2, ...SOLID }],
+  ]);
 }
 
 /** "Start a mark": a ring with a dot. */
-function makeMarkIdleSvg(size: number): string {
-  const s = Math.max(15, size - 1);
-  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" ${SVG_ATTRS}><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.8" fill="currentColor" stroke="none"/></svg>`;
+function makeMarkIdleIcon(size: number): SVGElement {
+  return strokedIcon(Math.max(15, size - 1), '0 0 24 24', [
+    ['circle', { cx: 12, cy: 12, r: 8 }],
+    ['circle', { cx: 12, cy: 12, r: 2.8, ...SOLID }],
+  ]);
 }
 
 /** "End the mark": a ring with a square. */
-function makeMarkActiveSvg(size: number): string {
-  const s = Math.max(15, size - 1);
-  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" ${SVG_ATTRS}><circle cx="12" cy="12" r="8"/><rect x="8.7" y="8.7" width="6.6" height="6.6" rx="1.4" fill="currentColor" stroke="none"/></svg>`;
+function makeMarkActiveIcon(size: number): SVGElement {
+  return strokedIcon(Math.max(15, size - 1), '0 0 24 24', [
+    ['circle', { cx: 12, cy: 12, r: 8 }],
+    ['rect', { x: 8.7, y: 8.7, width: 6.6, height: 6.6, rx: 1.4, ...SOLID }],
+  ]);
 }
 
 /** "Jump to the highlight": a bolt. */
-function makePoiIconSvg(size: number): string {
+function makePoiIcon(size: number): SVGElement {
   const s = Math.max(15, size - 2);
-  return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" style="display:block;flex-shrink:0;" fill="currentColor"><path d="M13 2 4.5 13.5h5.8L9 22l9.5-12h-5.8z"/></svg>`;
+  const svg = svgEl('svg', { viewBox: '0 0 24 24', width: s, height: s, fill: 'currentColor' });
+  svg.style.display = 'block';
+  svg.style.flexShrink = '0';
+  svg.appendChild(svgEl('path', { d: 'M13 2 4.5 13.5h5.8L9 22l9.5-12h-5.8z' }));
+  return svg;
+}
+
+/**
+ * Puts an icon into its place, unless the same one is there already (the buttons are brought up
+ * to date often; the icon changes only with its kind or its size).
+ */
+function showIcon(host: HTMLElement, key: string, make: () => SVGElement): void {
+  if (host.dataset.bsbIconKey === key && host.firstElementChild) {
+    return;
+  }
+  host.replaceChildren(make());
+  host.dataset.bsbIconKey = key;
 }
 
 const IDLE_COLOR = 'rgba(255,255,255,0.88)';
@@ -155,7 +212,7 @@ export function syncPlayerControlButtons(
     applyButtonBox(poiBtn);
     poiBtn.style.display = state.hasPoi ? 'inline-flex' : 'none';
     poiBtn.title = state.tooltips.poi;
-    poiBtn.innerHTML = makePoiIconSvg(iconSize);
+    showIcon(poiBtn, `poi-${iconSize}`, () => makePoiIcon(iconSize));
   }
 
   const markBtn = wrapper.querySelector<HTMLButtonElement>('[data-bsb-role="mark"]');
@@ -163,7 +220,9 @@ export function syncPlayerControlButtons(
     applyButtonBox(markBtn);
     markBtn.dataset.bsbActive = state.isMarking ? '1' : '0';
     markBtn.title = state.isMarking ? state.tooltips.markEnd : state.tooltips.markStart;
-    markBtn.innerHTML = state.isMarking ? makeMarkActiveSvg(iconSize) : makeMarkIdleSvg(iconSize);
+    showIcon(markBtn, `${state.isMarking ? 'end' : 'start'}-${iconSize}`, () =>
+      state.isMarking ? makeMarkActiveIcon(iconSize) : makeMarkIdleIcon(iconSize),
+    );
     markBtn.style.color = state.isMarking ? MARKING_COLOR : IDLE_COLOR;
     markBtn.style.background = state.isMarking ? 'rgba(240,88,90,0.22)' : 'transparent';
   }
@@ -174,7 +233,7 @@ export function syncPlayerControlButtons(
     panelBtn.title = state.tooltips.panel;
     const panelIcon = panelBtn.querySelector<HTMLSpanElement>('[data-bsb-icon]');
     if (panelIcon) {
-      panelIcon.innerHTML = makeMeshIconSvg(iconSize);
+      showIcon(panelIcon, `mesh-${iconSize}`, () => makeMeshIcon(iconSize));
     }
   }
 
@@ -197,6 +256,11 @@ export function syncPlayerControlButtons(
       badge.style.display = 'none';
     }
   }
+}
+
+/** Are the buttons (still) in this control bar? A player may rebuild its bar and drop them. */
+export function hasPlayerControlButtons(controlsBar: HTMLElement | null): boolean {
+  return Boolean(controlsBar?.querySelector(`#${CTRL_WRAPPER_ID}`));
 }
 
 export function clearPlayerControlButtons(controlsBar: HTMLElement | null): void {

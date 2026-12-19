@@ -48,6 +48,15 @@ export interface ChannelInfo {
   name: string;
 }
 
+/**
+ * Room for a short note about the video outside the picture: as one more item of a line the
+ * site shows next to the player (`item`), or as a line of its own at the start of `parent` (`row`).
+ */
+export interface NotePlace {
+  parent: HTMLElement;
+  as: 'item' | 'row';
+}
+
 export interface SiteAdapter {
   /** Canonical service name matching bsb-mesh `src/sites.rs` (e.g. "Bilibili", "YouTube"). */
   readonly service: ServiceName;
@@ -93,6 +102,28 @@ export interface SiteAdapter {
 
   /** Locates the player's duration label element to show net duration next to it. */
   findDurationDisplay?(doc: Document): HTMLElement | null;
+
+  /**
+   * Where a note about the whole video can sit outside the picture (`ui/whole-video-note.tsx`).
+   * `'later'`: there is such a place, but the page must not be touched yet. `null` or not
+   * implemented: the note is shown inside the picture.
+   */
+  findNotePlace?(doc: Document): NotePlace | 'later' | null;
+
+  /**
+   * Lists of videos (home page, search, recommendations): the links that may be covers, and the
+   * video a link leads to. For the marks on covers, see `sites/cover-labels.ts`.
+   */
+  readonly coverLinkSelector?: string;
+  videoIdOfLink?(url: URL): string | null;
+  /** The corner of a cover the site leaves free for a mark; the top left one unless said. */
+  readonly coverCorner?: 'top-left' | 'bottom-left';
+
+  /**
+   * May a node be added inside `where` now? `false` while the site still has to take over the
+   * HTML its server made around that element: see the Bilibili adapter. Not implemented: always.
+   */
+  pageCanBeTouched?(doc: Document, where?: Element | null): boolean;
 
   /** Locates the player wrapper element (persists in fullscreen) for Shadow DOM overlays. */
   findPlayerContainer(doc: Document): HTMLElement | null;
