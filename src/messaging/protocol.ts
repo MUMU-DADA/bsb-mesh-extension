@@ -83,10 +83,14 @@ export type ExtensionRequest =
     }
   /** The identities this browser holds (never their keys). */
   | { type: 'LIST_IDENTITIES' }
-  /** Adds the identity of a key to the list and puts it in use (a retired one is only added). */
+  /**
+   * Adds the identity of a key to the list and puts it in use (a retired one is only added). With
+   * `keepInUse` (the keys of a bundle) it is only added, and the identity in use stays.
+   */
   | {
       type: 'IMPORT_MASTER_SEED';
       masterSeedHex: string;
+      keepInUse?: boolean;
     }
   /** Makes a brand-new identity, adds it to the list and puts it in use. */
   | { type: 'NEW_IDENTITY' }
@@ -106,7 +110,8 @@ export type ExtensionRequest =
   /** The picture (32 x 32 pixels, 16 colours); `null` takes it away. */
   | { type: 'SET_AVATAR'; avatar: AvatarBody | null }
   /**
-   * Retires the identity in use for the whole network. Once a node has taken that, it stays in
+   * Retires the identity in use for the whole network in use (other networks the user joined are
+   * not told; this browser uses it on none of them again). Once a node has taken that, it stays in
    * the list (retired, key and all) and another one is put in use: `next` names one of the list,
    * without it a new one is made. There is no way back in the extension.
    */
@@ -279,8 +284,10 @@ export interface IdentityListResponse {
 
 /** The answer to importing a key. */
 export interface ImportIdentityResponse extends BasicActionResponse {
-  /** The identity is in use now. False: it was only added (it is retired). */
+  /** The identity is in use now. False: it was only added (it is retired, or `keepInUse`). */
   switched?: boolean;
+  /** It was in the list already. */
+  alreadyThere?: boolean;
 }
 
 export interface ExportKeyResponse extends BasicActionResponse {

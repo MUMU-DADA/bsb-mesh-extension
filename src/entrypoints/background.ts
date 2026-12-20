@@ -1675,8 +1675,8 @@ async function handleSetStatement(
 }
 
 /**
- * Retires the identity in use for the whole network (a signed `account` statement), then puts
- * another one in use: the one of the list the user chose, or a new one. Only once a node has taken
+ * Retires the identity in use for the whole network in use (a signed `account` statement, bound to
+ * that network: other networks the user joined are not told), then puts another one in use: the one of the list the user chose, or a new one. Only once a node has taken
  * the statement AND shows the key as switched off is the identity marked as retired here; it stays
  * in the list with its key, but cannot be put in use again.
  */
@@ -2210,10 +2210,14 @@ export default defineBackground(() => {
           const shown = node
             ? await fetchUserInfoByKeyId(node.url, kp.keyId, { timeoutMs: 4_000 }).catch(() => null)
             : null;
+          // From a bundle of keys: only added, the identity in use stays (`core/key-bundle.ts`).
+          const keepInUse = message.keepInUse === true;
+          let wasThere = false;
           const switched = await changeKeyring((list): [Keyring | null, boolean | null] => {
             const known = findIdentity(list, kp.keyId);
+            wasThere = Boolean(known);
             const base = known ?? freshIdentity(parsed, shown?.userName || null);
-            const next = addIdentity(
+            let next = addIdentity(
               list,
               {
                 ...base,
@@ -2232,6 +2236,15 @@ export default defineBackground(() => {
               kp.keyId,
               Date.now(),
             );
+            if (next && keepInUse && list.activeId) {
+              // (Nor was it used just now: the list keeps its order.)
+              next = {
+                activeId: list.activeId,
+                identities: next.identities.map((entry) =>
+                  entry.keyId === kp.keyId ? { ...entry, lastUsedAt: known?.lastUsedAt ?? 0 } : entry,
+                ),
+              };
+            }
             return [next, next ? next.activeId === kp.keyId : null];
           });
           if (switched === null) {
@@ -2244,7 +2257,7 @@ export default defineBackground(() => {
               await markGiven(settings.activeNetwork.networkId, kp.keyId, givenNow(imported));
             }
           }
-          return { ok: true, switched };
+          return { ok: true, switched, alreadyThere: wasThere };
         })();
 
       case 'NEW_IDENTITY':

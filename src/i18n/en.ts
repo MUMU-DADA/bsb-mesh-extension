@@ -211,19 +211,40 @@ export const EN: MessageCatalog = {
       statSaved: 'Saved for others',
       userId: 'User ID',
       userIdHint: 'A public number worked out from your key. Your contributions are known by it.',
-      backupTitle: 'Back up your key',
+      backupTitle: 'Back up your keys',
       backupHint:
-        'The key exists only in this browser. If the extension is removed or its data cleared, the identity is gone unless you have a backup.',
-      exportKey: 'Export key file',
-      exportKeyHint: 'Keep it where only you can get at it.',
+        'The keys exist only in this browser. If the extension is removed or its data cleared, an identity without a backup is gone for good.',
+      exportAll: 'Export the keys of all identities',
+      exportAllHint: (n) =>
+        `The keys of all ${n} identities of the list, packed in one .zip file. Keep it where only you can get at it. Choose this file in “Import key file” above to bring them all back at once.`,
       exportBtn: 'Export',
-      secret: 'Key',
-      secretHint: 'Whoever has the key can act as you. Do not send it to anyone.',
+      secret: 'Key of the identity in use',
+      secretHint:
+        'Paste it into the add-on in another browser to use the same identity there. Whoever has it can act as this identity: do not send it to anyone.',
       importFile: 'Import key file',
+      importFileHint: 'The .key file of one identity, or the .zip file from “Export the keys of all identities”',
       importFileBtn: 'Choose file',
       importPastePlaceholder: 'or paste the key here',
       importApply: 'Use this key',
       importDone: 'Added to the list and in use now',
+      bundle: {
+        title: 'bsb-mesh identity keys (backup)',
+        exportedAt: (when) => `Exported: ${when}`,
+        howTo:
+          'Each .key file is the key of one identity. In the add-on, Options → Identity → “Import key file” takes one .key file, or this whole .zip file to bring them all back at once.',
+        warning: 'Whoever has these keys can act as these identities: do not send them to anyone.',
+        inUse: 'in use',
+        retired: 'retired',
+        nothing: 'No key was found in this file.',
+        imported: (added, there, left) =>
+          [
+            `${added} ${added === 1 ? 'identity' : 'identities'} imported`,
+            there > 0 ? `${there} already in the list` : '',
+            left > 0 ? `the list is full: ${left} not imported` : '',
+          ]
+            .filter(Boolean)
+            .join('; ') + '. The identity in use is the same.',
+      },
       list: {
         title: 'Your identities',
         hint: 'Every identity you used stays here: switch between them at any time, or download the key of any of them. The keys are kept in this browser only.',
@@ -248,16 +269,25 @@ export const EN: MessageCatalog = {
         withoutBackup: 'Remove without a backup',
       },
       off: {
-        row: 'Retire the identity in use (for the whole network)',
-        rowHint: 'Tells the whole network that this key is no longer used. Unlike switching or removing, a retired identity cannot be used anywhere again.',
+        row: 'Retire the identity in use',
+        rowHint: (net, others) =>
+          `Tells ${net} that this key is no longer used. Unlike switching or removing, this browser does not use a retired identity on any network again.` +
+          (others === 0
+            ? ''
+            : others === 1
+              ? ' The other network you joined is not told.'
+              : ` The ${others} other networks you joined are not told.`),
         button: 'Retire…',
         title: 'Retire this identity',
-        what: 'Retiring publishes a statement to the whole network, signed with your key. From then on:',
+        what: (net) =>
+          `Retiring publishes a statement to ${net}, signed with your key. From then on, on that network:`,
         effects: [
           'your name, introduction and picture are no longer shown, and you leave the leaderboards;',
           'no node takes new segments or votes from this identity;',
           'the segments you submitted stay and keep being skipped for everybody.',
         ],
+        elsewhere: (names) =>
+          `The other networks you joined (${names.join(', ')}) are not told: there this identity stays valid. In this browser, though, it cannot be used on any network again.`,
         noWayBack: 'The extension offers no way back: a retired identity cannot be put in use again.',
         keeps: 'It stays in the list of identities (marked "Retired"), and its key can still be downloaded.',
         then: 'Afterwards use',
@@ -266,7 +296,9 @@ export const EN: MessageCatalog = {
         go: 'Retire this identity',
         going: 'Retiring…',
         done: 'Retired: another identity is in use now',
-        isOff: 'This identity was retired for the whole network: it cannot submit or vote, and its name, introduction and picture cannot be changed. Switch to another identity in the list below, or make a new one.',
+        isOff: 'This identity was retired: in this browser it cannot submit or vote, and its name, introduction and picture cannot be changed. Switch to another identity in the list below, or make a new one.',
+        mainNet: 'the main network',
+        named: (name) => `“${name}”`,
       },
       algorithm: 'Signatures',
       algorithmValue: 'Ed25519 + ML-DSA-44 (quantum-resistant)',
@@ -365,7 +397,7 @@ export const EN: MessageCatalog = {
     bioBadCharacters: 'The introduction holds characters that cannot be used (line breaks or invisible ones)',
     badAvatar: 'The data of this picture is not right: please draw it again',
     notTaken: 'The node did not take it: please try again later',
-    identityOff: 'This identity was retired for the whole network and can no longer submit or vote. Switch to another one or make a new one in Options → Identity.',
+    identityOff: 'This identity was retired and can no longer submit or vote. Switch to another one or make a new one in Options → Identity.',
     notSwitchedOff: 'The node does not show this identity as retired; the key was left alone. Please try again later.',
     listFull: 'The list of identities is full (12 at most): remove one you do not use first.',
     identityRetired: 'This identity was retired and cannot be put in use.',

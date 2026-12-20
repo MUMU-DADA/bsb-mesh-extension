@@ -9,6 +9,17 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { AvatarBody } from '../../../core/avatar';
 import { parseMasterSeedHex } from '../../../core/crypto';
+import { isMainNetwork, type NetworkProfile } from '../../../core/networks';
+import {
+  isZip,
+  keyFileName,
+  keyFileText,
+  MAX_BUNDLE_BYTES,
+  readZip,
+  seedsInBundle,
+  writeZip,
+  type BundleFile,
+} from '../../../core/key-bundle';
 import { MAX_BIO_CHARS, tidyBio } from '../../../core/statements';
 import { formatDuration } from '../../../i18n';
 import { ask } from '../../../messaging/channel';
@@ -24,7 +35,7 @@ import { AvatarImage } from '../../../ui/AvatarImage';
 import { ConfirmDialog, Dialog } from '../../../ui/Dialog';
 import { Icon } from '../../../ui/kit';
 import { AvatarEditor } from './AvatarEditor';
-import { downloadText, Group, Row, type SectionProps } from './shared';
+import { downloadBlob, downloadText, Group, Row, type SectionProps } from './shared';
 
 /**
  * A small picture worked out from the user ID, so that an identity has a face: five by five
@@ -73,8 +84,14 @@ type Question =
   | { kind: 'retire' }
   | { kind: 'removeAvatar' };
 
-export function IdentitySection({ t, notify, reload }: SectionProps) {
+export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
   const i = t.options.identity;
+  /** How the sentences about retiring name a network: only the one in use hears of it. */
+  const netLabel = (profile: NetworkProfile) =>
+    isMainNetwork(profile.networkId) ? i.off.mainNet : i.off.named(profile.name);
+  const otherNetworks = settings.savedNetworks.filter(
+    (entry) => entry.profile.networkId !== settings.activeNetwork.networkId,
+  );
   const [identity, setIdentity] = useState<NativeIdentityResponse | null>(null);
   const [list, setList] = useState<IdentityListResponse | null>(null);
   const [nameDraft, setNameDraft] = useState('');
@@ -215,9 +232,52 @@ export function IdentitySection({ t, notify, reload }: SectionProps) {
       return false;
     }
     // The node software's key file: the seed as 64 hex characters on the first line.
-    downloadText(`bsb-mesh-identity-${ofKeyId.slice(0, 8)}.key`, `${seed}\n`);
+    downloadText(keyFileName(ofKeyId), keyFileText(seed));
     return true;
   };
+
+  /**
+   * Saves the keys of all identities of the list as one file: their key files, as the list
+   * downloads them one by one, and a text that says which is which (`core/key-bundle.ts`).
+   */
+  const exportAll = () =>
+    act(async () => {
+      const encoder = new TextEncoder();
+      const b = i.bundle;
+      const files: BundleFile[] = [];
+      const lines: string[] = [];
+      for (const entry of entries) {
+        const seed = await readKey(entry.keyId);
+        if (!seed) {
+          notify(t.common.failed, false);
+          return;
+        }
+        files.push({ name: keyFileName(entry.keyId), bytes: encoder.encode(keyFileText(seed)) });
+        const state = entry.active ? b.inUse : entry.deactivated ? b.retired : '';
+        lines.push(
+          `${keyFileName(entry.keyId)}  ${entry.displayName}${state ? ` · ${state}` : ''}  ${entry.keyId}`,
+        );
+      }
+      const now = new Date();
+      const two = (n: number) => String(n).padStart(2, '0');
+      const day = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+      const text = [
+        b.title,
+        b.exportedAt(`${day} ${two(now.getHours())}:${two(now.getMinutes())}`),
+        '',
+        b.howTo,
+        b.warning,
+        '',
+        ...lines,
+        '',
+      ].join('\r\n');
+      // (With a byte order mark, so that old editors on Windows read it as UTF-8.)
+      files.unshift({ name: 'README.txt', bytes: encoder.encode(String.fromCharCode(0xfeff) + text) });
+      downloadBlob(
+        `bsb-mesh-identities-${day}.zip`,
+        new Blob([writeZip(files, now) as BlobPart], { type: 'application/zip' }),
+      );
+    });
 
   /** Shows the key of the identity in use, or hides it again (and forgets it). */
   const toggleSecret = async () => {
@@ -284,6 +344,45 @@ export function IdentitySection({ t, notify, reload }: SectionProps) {
       }
     });
   };
+
+  /** A file to import: the key file of one identity, or the keys of all (`core/key-bundle.ts`). */
+  const importFile = async (file: File) => {
+    if (file.size > MAX_BUNDLE_BYTES) {
+      notify(i.bundle.nothing, false);
+      return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (isZip(bytes)) importBundle(bytes);
+    else importKey(new TextDecoder().decode(bytes));
+  };
+
+  /** The keys of a bundle join the list, one after another; the identity in use stays. */
+  const importBundle = (bytes: Uint8Array) =>
+    void act(async () => {
+      const seeds = await readZip(bytes)
+        .then(seedsInBundle)
+        .catch(() => [] as string[]);
+      if (seeds.length === 0) {
+        notify(i.bundle.nothing, false);
+        return;
+      }
+      let added = 0;
+      let there = 0;
+      let left = 0;
+      for (const seed of seeds) {
+        const res = (await ask({
+          type: 'IMPORT_MASTER_SEED',
+          masterSeedHex: seed,
+          keepInUse: true,
+        })) as ImportIdentityResponse;
+        if (!res.ok) left += 1;
+        else if (res.alreadyThere) there += 1;
+        else added += 1;
+      }
+      notify(i.bundle.imported(added, there, left), left === 0);
+      await load();
+      await reload();
+    });
 
   /** Takes an identity out of the list; with `backup`, its key is saved as a file first. */
   const remove = (entry: IdentityEntry, backup: boolean) =>
@@ -416,12 +515,18 @@ export function IdentitySection({ t, notify, reload }: SectionProps) {
             </>
           }
         >
-          <p>{i.off.what}</p>
+          <p>{i.off.what(netLabel(settings.activeNetwork))}</p>
           <ul class="dialog-list">
             {i.off.effects.map((effect) => (
               <li key={effect}>{effect}</li>
             ))}
           </ul>
+          {otherNetworks.length > 0 && (
+            <p class="note warn" data-elsewhere>
+              <Icon name="warn" />
+              <span>{i.off.elsewhere(otherNetworks.map((entry) => netLabel(entry.profile)))}</span>
+            </p>
+          )}
           <p class="dialog-warn">
             <Icon name="warn" />
             <span>
@@ -703,19 +808,22 @@ export function IdentitySection({ t, notify, reload }: SectionProps) {
               <Icon name="plus" />
               {i.list.newBtn}
             </button>
-            <label class={`btn${full ? ' disabled' : ''}`} title={full ? i.list.full : i.importFile}>
+            <label
+              class={`btn${full ? ' disabled' : ''}`}
+              title={full ? i.list.full : i.importFileHint}
+            >
               <Icon name="upload" />
               {i.importFile}
               <input
                 type="file"
-                accept=".key,.txt,text/plain"
+                accept=".key,.txt,.zip,text/plain,application/zip"
                 hidden
                 disabled={full}
                 onChange={(e) => {
                   const input = e.target as HTMLInputElement;
                   const file = input.files?.[0];
                   input.value = '';
-                  if (file) void file.text().then(importKey);
+                  if (file) void importFile(file);
                 }}
               />
             </label>
@@ -749,12 +857,13 @@ export function IdentitySection({ t, notify, reload }: SectionProps) {
       </Group>
 
       <Group title={i.backupTitle} hint={i.backupHint}>
-        <Row label={i.exportKey} hint={i.exportKeyHint}>
+        <Row label={i.exportAll} hint={i.exportAllHint(entries.length)}>
           <button
             type="button"
             class="btn primary"
-            disabled={!keyId}
-            onClick={() => void downloadKey(keyId)}
+            data-action="export-all"
+            disabled={busy || entries.length === 0}
+            onClick={() => void exportAll()}
           >
             <Icon name="download" />
             {i.exportBtn}
@@ -789,7 +898,10 @@ export function IdentitySection({ t, notify, reload }: SectionProps) {
 
       {!isOff && (
         <Group>
-          <Row label={i.off.row} hint={i.off.rowHint}>
+          <Row
+            label={i.off.row}
+            hint={i.off.rowHint(netLabel(settings.activeNetwork), otherNetworks.length)}
+          >
             <button
               type="button"
               class="btn danger"

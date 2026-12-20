@@ -210,16 +210,30 @@ export interface MessageCatalog {
       userIdHint: string;
       backupTitle: string;
       backupHint: string;
-      exportKey: string;
-      exportKeyHint: string;
+      /** The keys of all identities as one file (`core/key-bundle.ts`). */
+      exportAll: string;
+      exportAllHint: (count: number) => string;
       exportBtn: string;
       secret: string;
       secretHint: string;
       importFile: string;
+      /** What "import key file" takes: one key, or a bundle of all. */
+      importFileHint: string;
       importFileBtn: string;
       importPastePlaceholder: string;
       importApply: string;
       importDone: string;
+      /** The bundle of all keys: its text, and what importing it did. */
+      bundle: {
+        title: string;
+        exportedAt: (when: string) => string;
+        howTo: string;
+        warning: string;
+        inUse: string;
+        retired: string;
+        nothing: string;
+        imported: (added: number, there: number, left: number) => string;
+      };
       /** The list of identities this browser holds. */
       list: {
         title: string;
@@ -248,11 +262,17 @@ export interface MessageCatalog {
       /** Switching the key off for the whole network. */
       off: {
         row: string;
-        rowHint: string;
+        /**
+         * `net`: the network in use, as a sentence names it (`mainNet` / `named`); `others`: how
+         * many more networks the user joined. Only the network in use hears of it.
+         */
+        rowHint: (net: string, others: number) => string;
         button: string;
         title: string;
-        what: string;
+        what: (net: string) => string;
         effects: string[];
+        /** The other networks the user joined, as sentences name them: they are not told. */
+        elsewhere: (names: string[]) => string;
         noWayBack: string;
         keeps: string;
         then: string;
@@ -263,6 +283,9 @@ export interface MessageCatalog {
         done: string;
         /** Shown when the key in use (an imported one) is switched off. */
         isOff: string;
+        /** How a sentence names a network: the main one, and another one by its name. */
+        mainNet: string;
+        named: (name: string) => string;
       };
       algorithm: string;
       algorithmValue: string;
