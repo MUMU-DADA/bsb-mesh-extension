@@ -29,7 +29,30 @@ import { decodeAvatar, isNoAvatar, NO_AVATAR } from '../core/avatar';
 import { learnInstallType, setClientMarkAllowed } from '../core/client-mark';
 import { labelToShow, MAX_LABEL_IDS_PER_ASK } from '../core/cover-labels';
 import { hashPrefixLengthFor, videoIdHashPrefix } from '../core/hash';
-import { MAINNET_PROFILE } from '../core/networks';
+import {
+  defaultNetworkName,
+  isMainNetwork,
+  MAINNET_PROFILE,
+  profileFromSighting,
+  readProfile,
+  readSighting,
+  removeNetwork,
+  useNetwork,
+  withRestoredNetworks,
+} from '../core/networks';
+import {
+  givenNow,
+  keepNetworks,
+  partsToGive,
+  PROFILE_PARTS,
+  readProfileSync,
+  revOf,
+  startingState,
+  withGiven,
+  type GivenRevs,
+  type ProfilePart,
+  type ProfileSyncState,
+} from '../core/profile-sync';
 import { hasHostAccess, isFirefoxFamily, maySendTechnicalData } from '../core/platform';
 import { getMessages, type MessageCatalog } from '../i18n';
 import {
@@ -98,6 +121,7 @@ import type {
   LockReasonsResponse,
   MeshStatusResponse,
   NativeIdentityResponse,
+  NetworkLookResponse,
   SubmitSegmentsResponse,
   VideoLabelsResponse,
   VoteSegmentResponse,
@@ -538,7 +562,10 @@ async function saveDrafts(key: string, value: PersistedVideoDrafts | null): Prom
 
 async function loadPool(settings: ExtensionSettings): Promise<MeshPoolState> {
   const stored = await browser.storage.local.get(STORAGE_KEYS.MESH_POOL);
-  const raw = stored[STORAGE_KEYS.MESH_POOL] as MeshPoolState | undefined;
+  const kept = stored[STORAGE_KEYS.MESH_POOL] as MeshPoolState | undefined;
+  const networkId = settings.activeNetwork.networkId;
+  // (The nodes of another network are no use here.)
+  const raw = kept && (!kept.networkId || kept.networkId === networkId) ? kept : undefined;
   const byUrl = new Map<string, MeshNodeRecord>();
 
   if (raw && Array.isArray(raw.nodes)) {
@@ -564,10 +591,15 @@ async function loadPool(settings: ExtensionSettings): Promise<MeshPoolState> {
   return {
     nodes: await markAccess([...byUrl.values()]),
     lastDiscoveryAt: raw?.lastDiscoveryAt ?? 0,
+    networkId,
   };
 }
 
 async function savePool(pool: MeshPoolState): Promise<void> {
+  // What was found out about the nodes of a network the user has left meanwhile is dropped.
+  if (pool.networkId && pool.networkId !== (await loadSettings()).activeNetwork.networkId) {
+    return;
+  }
   await browser.storage.local.set({ [STORAGE_KEYS.MESH_POOL]: pool });
 }
 
@@ -636,6 +668,7 @@ async function refreshNodeListingInternal(): Promise<MeshPoolState> {
     nodes,
     // A failed attempt is not repeated at once: the next one is due in a tenth of the usual time.
     lastDiscoveryAt: listed ? now : now - LISTING_MAX_AGE_MS + LISTING_MAX_AGE_MS / 10,
+    networkId: pool.networkId,
   };
   await savePool(nextPool);
   if (listed) {
@@ -645,27 +678,53 @@ async function refreshNodeListingInternal(): Promise<MeshPoolState> {
   return nextPool;
 }
 
-/** What is kept of the network's announcements; nothing if it belongs to another network. */
+/**
+ * What is kept of the announcements, per network: the user who closes an announcement, goes to
+ * another network and comes back does not see it again. (Up to 0.8.0 there was one record, of the
+ * network in use, with its ID beside it.)
+ */
+type StoredAnnouncements = Partial<AnnouncementState> & {
+  networkId?: string;
+  networks?: Record<string, Partial<AnnouncementState>>;
+};
+
+async function readStoredAnnouncements(): Promise<Record<string, Partial<AnnouncementState>>> {
+  const stored = await browser.storage.local.get(STORAGE_KEYS.ANNOUNCEMENTS);
+  const raw = stored[STORAGE_KEYS.ANNOUNCEMENTS] as StoredAnnouncements | undefined;
+  if (!raw || typeof raw !== 'object') return {};
+  if (raw.networks && typeof raw.networks === 'object') return { ...raw.networks };
+  if (typeof raw.networkId === 'string') {
+    const { networkId, ...state } = raw;
+    return { [networkId]: state };
+  }
+  return {};
+}
+
+/** What is kept of the network's announcements; nothing if it was never asked. */
 async function loadAnnouncements(settings?: ExtensionSettings): Promise<AnnouncementState> {
   const networkId = (settings ?? (await loadSettings())).activeNetwork.networkId;
-  const stored = await browser.storage.local.get(STORAGE_KEYS.ANNOUNCEMENTS);
-  const raw = stored[STORAGE_KEYS.ANNOUNCEMENTS] as
-    | (Partial<AnnouncementState> & { networkId?: string })
-    | undefined;
-  if (!raw || raw.networkId !== networkId) {
-    return emptyAnnouncementState();
-  }
-  return readAnnouncementState(raw, Date.now());
+  const mine = (await readStoredAnnouncements())[networkId];
+  return mine ? readAnnouncementState(mine, Date.now()) : emptyAnnouncementState();
 }
 
 async function saveAnnouncements(
   state: AnnouncementState,
   settings: ExtensionSettings,
 ): Promise<void> {
+  const networks = await readStoredAnnouncements();
+  networks[settings.activeNetwork.networkId] = state;
+  // Only the networks the user still has.
+  const kept = new Set(settings.savedNetworks.map((entry) => entry.profile.networkId));
+  kept.add(settings.activeNetwork.networkId);
   await browser.storage.local.set({
-    [STORAGE_KEYS.ANNOUNCEMENTS]: { ...state, networkId: settings.activeNetwork.networkId },
+    [STORAGE_KEYS.ANNOUNCEMENTS]: {
+      networks: Object.fromEntries(Object.entries(networks).filter(([id]) => kept.has(id))),
+    },
   });
-  await showAnnouncementBadge(state);
+  // (Answers that come in after the user switched networks are kept, not shown.)
+  if ((await loadSettings()).activeNetwork.networkId === settings.activeNetwork.networkId) {
+    await showAnnouncementBadge(state);
+  }
 }
 
 const BADGE_COLOURS: Record<AnnouncementLevel, string> = {
@@ -1169,7 +1228,7 @@ async function handleSubmitSegments(
       const { result } = await postMeshEvents(candidate.url, signedEvents);
       if (result.accepted > 0 || result.duplicates > 0) {
         invalidateVideoCache(msg.service, msg.videoId);
-        void ensureDefaultDisplayProfileOnFirstWrite(kp, candidate);
+        void bringProfileUpToDate(kp, candidate);
         return {
           ok: true,
           nodeUrl: candidate.url,
@@ -1237,7 +1296,7 @@ async function handleVoteSegment(
       const { result } = await postMeshEvents(candidate.url, [signed]);
       if (result.accepted > 0 || result.duplicates > 0) {
         const activeVote = await persistUserVote(kp.keyId, msg.uuid, msg.voteType);
-        void ensureDefaultDisplayProfileOnFirstWrite(kp, candidate);
+        void bringProfileUpToDate(kp, candidate);
         return {
           ok: true,
           nodeUrl: candidate.url,
@@ -1260,18 +1319,19 @@ async function handleVoteSegment(
 
 /**
  * A key that has contributed gets a short name (`User(1a2b3c4d)`) instead of 64 characters, unless
- * it has a name already: an imported identity keeps the one the network knows.
+ * it has a name already: an imported identity keeps the one the network knows. True: the network
+ * of `targetNode` has the identity's name now (it knew it, or was given the short one).
  */
-async function ensureDefaultDisplayProfileOnFirstWrite(
+async function claimDefaultName(
   kp: NativeHybridKeypair,
   targetNode: MeshNodeRecord,
-): Promise<void> {
+): Promise<boolean> {
   if (defaultProfileClaimInFlight.has(kp.keyId)) {
-    return;
+    return false;
   }
   const identity = findIdentity(await loadKeyring(), kp.keyId);
   if (!identity || identity.displayProfileRev > 0 || identity.displayName) {
-    return;
+    return false;
   }
 
   defaultProfileClaimInFlight.add(kp.keyId);
@@ -1285,7 +1345,7 @@ async function ensureDefaultDisplayProfileOnFirstWrite(
         displayName: userName,
         displayProfileRev: Math.max(latest.displayProfileRev, 1),
       }));
-      return;
+      return true;
     }
 
     const defaultName = formatDefaultDisplayName(kp.keyId);
@@ -1301,11 +1361,175 @@ async function ensureDefaultDisplayProfileOnFirstWrite(
         displayName: defaultName,
         displayProfileRev: Math.max(latest.displayProfileRev, rev),
       }));
+      return true;
     }
+    return false;
   } catch {
     // Best-effort background claim; user can still set/broadcast explicitly in Options.
+    return false;
   } finally {
     defaultProfileClaimInFlight.delete(kp.keyId);
+  }
+}
+
+/*
+ * What each network was given of each identity's name, introduction and picture
+ * (`core/profile-sync.ts`). Read and changed one after another, like the list of identities.
+ */
+let profileSyncTurns: Promise<unknown> = Promise.resolve();
+function inProfileSyncTurn<T>(work: () => Promise<T>): Promise<T> {
+  const run = profileSyncTurns.then(work);
+  profileSyncTurns = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * The record, made the first time this version runs: then everything an identity said about
+ * itself had been said to the network in use, the only one there was. So the record is started
+ * before the network in use can change (at start-up, and before any switch).
+ */
+async function readOrStartProfileSync(): Promise<ProfileSyncState> {
+  const stored = await browser.storage.local.get(STORAGE_KEYS.PROFILE_SYNC);
+  const kept = readProfileSync(stored[STORAGE_KEYS.PROFILE_SYNC]);
+  if (kept) {
+    return kept;
+  }
+  const settings = await loadSettings();
+  const start = startingState(settings.activeNetwork.networkId, (await loadKeyring()).identities);
+  await browser.storage.local.set({ [STORAGE_KEYS.PROFILE_SYNC]: start });
+  return start;
+}
+
+function loadProfileSync(): Promise<ProfileSyncState> {
+  return inProfileSyncTurn(readOrStartProfileSync);
+}
+
+function changeProfileSync(change: (state: ProfileSyncState) => ProfileSyncState): Promise<void> {
+  return inProfileSyncTurn(async () => {
+    const next = change(await readOrStartProfileSync());
+    await browser.storage.local.set({ [STORAGE_KEYS.PROFILE_SYNC]: next });
+  });
+}
+
+/** Notes that a network now has these parts of an identity, at these revisions. */
+function markGiven(networkId: string, keyId: string, revs: Partial<GivenRevs>): Promise<void> {
+  return changeProfileSync((state) => withGiven(state, networkId, keyId, revs)).catch(
+    () => undefined,
+  );
+}
+
+const profileSyncInFlight = new Set<string>();
+
+/**
+ * Gives one part of an identity to the network of `targetNode`: signs it again at the revision it
+ * has here and sends it there. A part that has no revision yet (taken over from a network when the
+ * key was imported) gets one first. Answers with the revision given, or null.
+ */
+async function givePart(
+  kp: NativeHybridKeypair,
+  part: ProfilePart,
+  targetNode: MeshNodeRecord,
+  networkId: string,
+): Promise<number | null> {
+  let identity = findIdentity(await loadKeyring(), kp.keyId);
+  if (!identity) return null;
+  if (revOf(identity, part) === 0) {
+    const fresh = nextProfileRev(0);
+    await patchIdentity(kp.keyId, (latest) =>
+      part === 'name'
+        ? { displayProfileRev: Math.max(latest.displayProfileRev, fresh) }
+        : part === 'bio'
+          ? { bioRev: Math.max(latest.bioRev, fresh) }
+          : { avatarRev: Math.max(latest.avatarRev, fresh) },
+    );
+    identity = findIdentity(await loadKeyring(), kp.keyId);
+    if (!identity) return null;
+  }
+  const rev = revOf(identity, part);
+  try {
+    if (part === 'name') {
+      if (!identity.displayName) return null;
+      const powBits = Math.min(
+        MAX_DISPLAY_PROFILE_POW_BITS,
+        targetNode.profilePowBits ?? MAX_DISPLAY_PROFILE_POW_BITS,
+      );
+      const signed = await buildSignedDisplayProfileV1(
+        kp,
+        identity.displayName,
+        rev,
+        Date.now(),
+        powBits,
+      );
+      const { result } = await postMeshProfiles(targetNode.url, [signed]);
+      return result.accepted > 0 || result.duplicates > 0 ? rev : null;
+    }
+    const statement: StatementBody =
+      part === 'bio'
+        ? { kind: 'bio', body: { text: identity.bio ?? '' } }
+        : { kind: 'avatar', body: identity.avatar ?? NO_AVATAR };
+    const signed = await buildSignedStatementV1(
+      kp,
+      networkId,
+      statement,
+      rev,
+      Date.now(),
+      targetNode.statementPowBits ?? DEFAULT_SUBMIT_POW_BITS,
+    );
+    const { result } = await postMeshStatements(targetNode.url, [signed]);
+    return result.accepted > 0 || result.duplicates > 0 ? rev : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * After a write of an identity reached a node: that node's network is given what it does not have
+ * yet of the identity's name, introduction and picture (`core/profile-sync.ts`). An identity
+ * without a name gets its short one first, or the one the network knows for it. Best effort, in the
+ * background: what fails is given at the next write.
+ */
+async function bringProfileUpToDate(
+  kp: NativeHybridKeypair,
+  targetNode: MeshNodeRecord,
+): Promise<void> {
+  const settings = await loadSettings();
+  const networkId = settings.activeNetwork.networkId;
+  // (The user may have changed networks since the write went out.)
+  if (targetNode.networkId && targetNode.networkId !== networkId) {
+    return;
+  }
+  const flight = `${networkId}:${kp.keyId}`;
+  if (profileSyncInFlight.has(flight)) {
+    return;
+  }
+  profileSyncInFlight.add(flight);
+  try {
+    if (await claimDefaultName(kp, targetNode)) {
+      const named = findIdentity(await loadKeyring(), kp.keyId);
+      if (named) await markGiven(networkId, kp.keyId, { name: named.displayProfileRev });
+    }
+    const identity = findIdentity(await loadKeyring(), kp.keyId);
+    if (!identity || identity.deactivated) {
+      return;
+    }
+    const given = (await loadProfileSync())[networkId]?.[kp.keyId];
+    const parts = partsToGive(identity, given);
+    const done: Partial<GivenRevs> = {};
+    if (!given) {
+      // Never given anything: the parts there is nothing of count as given.
+      for (const part of PROFILE_PARTS) {
+        if (!parts.includes(part)) done[part] = revOf(identity, part);
+      }
+    }
+    for (const part of parts) {
+      const rev = await givePart(kp, part, targetNode, networkId);
+      if (rev !== null) done[part] = rev;
+    }
+    await markGiven(networkId, kp.keyId, done);
+  } catch {
+    // Given at the next write.
+  } finally {
+    profileSyncInFlight.delete(flight);
   }
 }
 
@@ -1357,6 +1581,7 @@ async function handleSetDisplayName(
           displayName: signedProfile.display_name,
           displayProfileRev: Math.max(latest.displayProfileRev, rev),
         }));
+        await markGiven(settings.activeNetwork.networkId, kp.keyId, { name: rev });
         return { ok: true };
       }
       lastError = result.errors.join('; ') || 'Profile rejected by node';
@@ -1429,6 +1654,11 @@ async function handleSetStatement(
                 avatar: isNoAvatar(statement.body) ? null : statement.body,
                 avatarRev: Math.max(latest.avatarRev, rev),
               },
+        );
+        await markGiven(
+          settings.activeNetwork.networkId,
+          kp.keyId,
+          statement.kind === 'bio' ? { bio: rev } : { avatar: rev },
         );
         return { ok: true };
       }
@@ -1682,8 +1912,63 @@ async function nativeIdentity(service: ServiceName | undefined): Promise<NativeI
   }
 }
 
+/** After the network in use changed: nothing of the one before is used or shown any more. */
+async function afterNetworkChange(): Promise<void> {
+  segmentCache.clear();
+  labelGroupCache.clear();
+  const settings = await loadSettings();
+  await savePool({ nodes: [], lastDiscoveryAt: 0, networkId: settings.activeNetwork.networkId });
+  void refreshNodeListing();
+  // (The toolbar button counts the announcements of the network in use.)
+  void loadAnnouncements()
+    .then(showAnnouncementBadge)
+    .catch(() => undefined);
+}
+
+/**
+ * Asks the node at `url` which network it belongs to, for the user to decide whether to join it
+ * (`LOOK_AT_NETWORK`). Changes nothing.
+ */
+async function lookAtNetwork(raw: string): Promise<NetworkLookResponse> {
+  const t = await texts();
+  const url = normalizeNodeUrl(raw.trim(), true);
+  if (!url) {
+    return { ok: false, error: t.errors.invalidNodeUrl };
+  }
+  // Firefox: an address the user did not allow is not asked (the request would carry something
+  // that tells this browser apart, `core/platform.ts`).
+  if (!(await hasHostAccess(url))) {
+    return { ok: false, error: t.errors.networkNeedsAccess };
+  }
+  let data: unknown;
+  try {
+    ({ data } = await fetchMeshNetwork(url, { timeoutMs: 8_000 }));
+  } catch {
+    return { ok: false, error: t.errors.networkUnreachable };
+  }
+  const sighting = readSighting(data);
+  if (!sighting) {
+    return { ok: false, error: t.errors.notANode };
+  }
+  const settings = await loadSettings();
+  const known = settings.savedNetworks.find(
+    (entry) => entry.profile.networkId === sighting.networkId,
+  );
+  return {
+    ok: true,
+    url,
+    sighting,
+    isMain: isMainNetwork(sighting.networkId),
+    isActive: settings.activeNetwork.networkId === sighting.networkId,
+    knownName: known ? known.profile.name : null,
+    suggestedName: defaultNetworkName(url),
+  };
+}
+
 export default defineBackground(() => {
   closeStorageToPageScripts();
+  // Made before anything can change the network in use (`readOrStartProfileSync`).
+  void loadProfileSync().catch(() => undefined);
   void loadAnnouncements().then(showAnnouncementBadge);
   if (isFirefoxFamily()) {
     // Until the user's consent is known, nothing technical is sent.
@@ -1740,7 +2025,26 @@ export default defineBackground(() => {
             // requests go.
             for (const field of NETWORK_SETTING_FIELDS) delete patch[field];
           }
-          const next = mergeSettingsWithDefaults({
+          // The list of networks changes through its own messages; a network named here is put
+          // in use the same way as by them (`core/networks.ts`). A list given here comes from a
+          // backup the user restores: its networks join the list.
+          const restored = patch.savedNetworks;
+          delete patch.savedNetworks;
+          const wanted = patch.activeNetwork ? readProfile(patch.activeNetwork) : null;
+          delete patch.activeNetwork;
+          const changesNetwork =
+            wanted !== null && wanted.networkId !== current.activeNetwork.networkId;
+          // Choices about nodes that come with another network are that network's.
+          const forThatNetwork: Record<string, unknown> = {};
+          if (changesNetwork) {
+            for (const field of ['customNodes', 'pinnedNodeUrl', 'useCommunityNodes'] as const) {
+              if (field in patch) {
+                forThatNetwork[field] = patch[field];
+                delete patch[field];
+              }
+            }
+          }
+          let next = mergeSettingsWithDefaults({
             ...current,
             ...patch,
             enabledSites: {
@@ -1756,25 +2060,41 @@ export default defineBackground(() => {
               ...(patch.keybinds ?? {}),
             },
           });
+          if (wanted) {
+            if (changesNetwork) {
+              // (What the network before was given of the identities is noted before it changes.)
+              await loadProfileSync().catch(() => undefined);
+            }
+            const switched = useNetwork(next, wanted, Date.now());
+            if (switched) {
+              next = mergeSettingsWithDefaults({ ...switched, ...forThatNetwork });
+            }
+          }
+          if (restored !== undefined) {
+            next = withRestoredNetworks(next, restored);
+          }
           await saveSettings(next);
-          if (
-            patch.activeNetwork &&
-            patch.activeNetwork.networkId !== current.activeNetwork.networkId
-          ) {
-            segmentCache.clear();
-            labelGroupCache.clear();
-            await savePool({ nodes: [], lastDiscoveryAt: 0 });
-            void refreshNodeListing();
+          if (next.activeNetwork.networkId !== current.activeNetwork.networkId) {
+            await afterNetworkChange();
           }
           return next;
         })();
 
       case 'RESET_SETTINGS':
         return (async (): Promise<ExtensionSettings> => {
-          // The identity is not part of the settings and stays.
+          // The identity is not part of the settings and stays. The networks the user joined are
+          // settings: they are forgotten, and the main network is in use again.
+          const before = await loadSettings();
+          await loadProfileSync().catch(() => undefined);
           const next = await saveSettings(createDefaultSettings());
           segmentCache.clear();
           labelGroupCache.clear();
+          if (before.activeNetwork.networkId !== next.activeNetwork.networkId) {
+            await afterNetworkChange();
+          }
+          await changeProfileSync((state) =>
+            keepNetworks(state, [next.activeNetwork.networkId]),
+          ).catch(() => undefined);
           return next;
         })();
 
@@ -1917,6 +2237,13 @@ export default defineBackground(() => {
           if (switched === null) {
             return { ok: false, error: t.errors.listFull };
           }
+          if (shown) {
+            // What the identity has now came from the network in use, or the network had nothing.
+            const imported = findIdentity(await loadKeyring(), kp.keyId);
+            if (imported) {
+              await markGiven(settings.activeNetwork.networkId, kp.keyId, givenNow(imported));
+            }
+          }
           return { ok: true, switched };
         })();
 
@@ -1972,6 +2299,78 @@ export default defineBackground(() => {
 
       case 'DEACTIVATE_IDENTITY':
         return handleDeactivateIdentity(message.next);
+
+      case 'LOOK_AT_NETWORK':
+        return lookAtNetwork(String(message.url ?? ''));
+
+      case 'JOIN_NETWORK':
+        return (async (): Promise<BasicActionResponse> => {
+          const t = await texts();
+          // Asked again: what the user agreed to is the network the node named a moment ago.
+          const look = await lookAtNetwork(String(message.url ?? ''));
+          if (!look.ok || !look.sighting || !look.url) {
+            return { ok: false, error: look.error ?? t.common.failed };
+          }
+          if (look.sighting.networkId !== String(message.networkId ?? '')) {
+            return { ok: false, error: t.errors.networkChanged };
+          }
+          await loadProfileSync().catch(() => undefined);
+          const current = await loadSettings();
+          const next = useNetwork(
+            current,
+            profileFromSighting(look.url, look.sighting, String(message.name ?? '')),
+            Date.now(),
+          );
+          if (!next) {
+            return { ok: false, error: t.errors.networkListFull };
+          }
+          await saveSettings(next);
+          if (next.activeNetwork.networkId !== current.activeNetwork.networkId) {
+            await afterNetworkChange();
+          } else {
+            void refreshNodeListing();
+          }
+          return { ok: true };
+        })();
+
+      case 'SWITCH_NETWORK':
+        return (async (): Promise<BasicActionResponse> => {
+          const t = await texts();
+          const current = await loadSettings();
+          const entry = current.savedNetworks.find(
+            (candidate) => candidate.profile.networkId === String(message.networkId ?? ''),
+          );
+          if (!entry) {
+            return { ok: false, error: t.errors.unknownNetwork };
+          }
+          if (entry.profile.networkId === current.activeNetwork.networkId) {
+            return { ok: true };
+          }
+          await loadProfileSync().catch(() => undefined);
+          const next = useNetwork(current, entry.profile, Date.now());
+          if (!next) {
+            return { ok: false, error: t.errors.networkListFull };
+          }
+          await saveSettings(next);
+          await afterNetworkChange();
+          return { ok: true };
+        })();
+
+      case 'REMOVE_NETWORK':
+        return (async (): Promise<BasicActionResponse> => {
+          const next = removeNetwork(await loadSettings(), String(message.networkId ?? ''));
+          if (!next) {
+            return { ok: false, error: (await texts()).errors.cannotRemoveNetwork };
+          }
+          await saveSettings(next);
+          await changeProfileSync((state) =>
+            keepNetworks(
+              state,
+              next.savedNetworks.map((entry) => entry.profile.networkId),
+            ),
+          ).catch(() => undefined);
+          return { ok: true };
+        })();
 
       case 'GET_ANNOUNCEMENTS':
         return announcementsForPages();

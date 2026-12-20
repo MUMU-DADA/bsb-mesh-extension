@@ -10,6 +10,7 @@ import type {
 import { ask, askTab } from '../../messaging/channel';
 import { Announcements } from '../../ui/Announcements';
 import { AvatarImage } from '../../ui/AvatarImage';
+import { isMainNetwork } from '../../core/networks';
 import { createDefaultSettings, type ExtensionSettings } from '../../storage/schema';
 import { Icon, Mark, Switch } from '../../ui/kit';
 import { summarizeNetwork } from '../../ui/node-state';
@@ -323,6 +324,11 @@ export function App() {
         <button type="button" class="foot-row" onClick={() => openSettings('network')}>
           <i class={`dot ${netTone}`} />
           <span>{netText}</span>
+          {!isMainNetwork(settings.activeNetwork.networkId) && (
+            <span class="net-name" title={t.popup.networkIs(settings.activeNetwork.name)}>
+              {settings.activeNetwork.name}
+            </span>
+          )}
           <Icon name="chevron" />
         </button>
         <div class="foot-bar">

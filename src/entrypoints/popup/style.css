@@ -331,6 +331,21 @@ body {
   flex: 1;
 }
 
+/* Another network than the main one is in use: its name. */
+.foot-row .net-name {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .foot-row .ico {
   width: 14px;
   height: 14px;

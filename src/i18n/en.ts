@@ -50,6 +50,7 @@ export const EN: MessageCatalog = {
     netReady: (n) => (n === 1 ? 'Network ready · 1 node' : `Network ready · ${n} nodes`),
     netDown: 'No node can be reached right now',
     netNone: 'No node to use yet',
+    networkIs: (name) => `Network in use: ${name}`,
     netNeedsAccess: 'Nodes need your permission',
     settings: 'Settings',
   },
@@ -123,7 +124,7 @@ export const EN: MessageCatalog = {
     },
     network: {
       intro:
-        'Segments come from the nodes of the bsb-mesh network. By default only addresses that anchor nodes vouch for are used.',
+        'Segments come from the nodes of a bsb-mesh network. The main network is the default; networks other people run can be joined too, one at a time, and you can always go back to the main network.',
       recheck: 'Check again',
       checking: 'Checking…',
       stateOk: 'Working',
@@ -159,6 +160,43 @@ export const EN: MessageCatalog = {
       compareOk: (n) => `${n} nodes hold the same data`,
       compareNeedMore: 'At least 2 reachable nodes are needed to compare',
       compareMismatch: 'The nodes do not hold the same data',
+      networksTitle: 'Networks',
+      mainName: 'Main network',
+      builtIn: 'Built in',
+      inUse: 'In use',
+      switchTo: 'Switch',
+      removeTitle: 'Remove this network?',
+      removeText: (name) => `"${name}" leaves the list. To use it again, join it again.`,
+      joinTitle: 'Join another network',
+      joinHint:
+        'Enter the address of any node of that network. You see which network it is before you decide to join it.',
+      joinPlaceholder: 'https://node.example.org',
+      look: 'Look',
+      looking: 'Looking…',
+      lookTitle: 'Join this network?',
+      lookTitleMain: 'This is the main network',
+      lookTitleActive: 'This is the network in use',
+      lookTitleKnown: (name) => `This network is in the list already: ${name}`,
+      fNetworkId: 'Network ID',
+      fNode: 'This node',
+      fAnchors: 'Anchor nodes',
+      anchorsCount: (n) => String(n),
+      fRules: 'Rules in force',
+      fSites: 'Sites',
+      fName: 'Name',
+      warnNotEstablished:
+        'This node is still taking in its anchor list: for now it serves no segments and takes no submissions or votes. Look again in a while.',
+      warnRulesUnsupported:
+        'This node runs a program older than the rules in force on its network: it serves no segments and takes no submissions or votes. Other nodes of the network may.',
+      warnNoAnchors:
+        'This network has no anchor nodes: nobody can hide wrong segments or ban troublemakers; only everyone’s votes decide.',
+      joinNote:
+        'Once joined, looking up segments, submitting and voting go to the nodes of this network only; its anchor nodes vouch for them, not those of the main network. Your identity is the same in every network: the first time you submit or vote here, your name, introduction and picture are published to this network too. You can always go back to the main network.',
+      joinBtn: 'Join and switch',
+      switchBtn: 'Switch to it',
+      joined: (name) => `Now using "${name}"`,
+      nodesOf: (name) => `Nodes of ${name}`,
+      nodesOfMain: 'Nodes of the main network',
     },
     identity: {
       intro:
@@ -332,6 +370,13 @@ export const EN: MessageCatalog = {
     listFull: 'The list of identities is full (12 at most): remove one you do not use first.',
     identityRetired: 'This identity was retired and cannot be put in use.',
     cannotRemoveActive: 'The identity in use cannot be removed: switch to another one first.',
+    networkChanged: 'This address belongs to another network now: please look again.',
+    networkListFull: 'The list of networks is full (12 at most): remove one you do not use first.',
+    unknownNetwork: 'This network is not in the list.',
+    cannotRemoveNetwork: 'The main network and the network in use cannot be removed.',
+    networkNeedsAccess: 'Allow the add-on to reach this address first, to see which network it belongs to.',
+    networkUnreachable: 'This address cannot be reached. Check it, or try again later.',
+    notANode: 'This address is not a bsb-mesh node.',
     powTooHigh: 'The nodes ask for far more computing than usual right now: please try again in a few minutes',
     wait: (w) =>
       w.unit === 'moment'

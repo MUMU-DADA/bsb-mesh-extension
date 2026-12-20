@@ -1,10 +1,17 @@
 import { useState } from 'preact/hooks';
-import { MAINNET_PROFILE } from '../../../core/networks';
+import {
+  isMainNetwork,
+  MAINNET_PROFILE,
+  networksForDisplay,
+  type NetworkProfile,
+  type SavedNetwork,
+} from '../../../core/networks';
 import { hostPattern, isFirefoxFamily } from '../../../core/platform';
 import type { ConsensusCheckResult, MeshNodeRecord } from '../../../core/types';
 import { normalizeNodeUrl, rulesInForce } from '../../../mesh/router';
-import type { BasicActionResponse } from '../../../messaging/protocol';
+import type { BasicActionResponse, NetworkLookResponse } from '../../../messaging/protocol';
 import { ask } from '../../../messaging/channel';
+import { ConfirmDialog, Dialog } from '../../../ui/Dialog';
 import { Icon, Switch } from '../../../ui/kit';
 import { nodeState, summarizeNetwork, type NodeState } from '../../../ui/node-state';
 import { Group, Row, type SectionProps } from './shared';
@@ -34,6 +41,20 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
   const [address, setAddress] = useState('');
   const [comparing, setComparing] = useState(false);
   const [comparison, setComparison] = useState<ConsensusCheckResult | null>(null);
+  // Networks: the address to look at, what its node said, the name to give it.
+  const [joinAddress, setJoinAddress] = useState('');
+  const [looking, setLooking] = useState(false);
+  const [look, setLook] = useState<NetworkLookResponse | null>(null);
+  const [joinName, setJoinName] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [removing, setRemoving] = useState<SavedNetwork | null>(null);
+
+  /** What a network is called on the page: the main network by its word for it. */
+  const nameOf = (profile: NetworkProfile) =>
+    isMainNetwork(profile.networkId) ? n.mainName : profile.name;
+  const activeId = settings.activeNetwork.networkId;
+  const networks = networksForDisplay(settings);
 
   const nodes = [...(meshStatus?.nodes ?? [])]
     .map((node) => ({ node, state: nodeState(node, settings) }))
@@ -115,6 +136,83 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
     });
   };
 
+  const lookAt = async () => {
+    const wanted = normalizeNodeUrl(joinAddress.trim(), true);
+    if (!wanted) {
+      if (joinAddress.trim()) notify(t.errors.invalidNodeUrl, false);
+      return;
+    }
+    // (Firefox: asked straight from the click, before anything is awaited.)
+    const access = askAccess([wanted]);
+    setLooking(true);
+    try {
+      await access;
+      const res = (await ask({ type: 'LOOK_AT_NETWORK', url: wanted })) as NetworkLookResponse;
+      if (res.ok && res.sighting && res.url) {
+        setJoinName(res.knownName ?? res.suggestedName ?? '');
+        setLook(res);
+      } else {
+        notify(res.error ?? t.common.failed, false);
+      }
+    } finally {
+      setLooking(false);
+    }
+  };
+
+  const join = async () => {
+    if (!look?.ok || !look.sighting || !look.url) return;
+    const name = look.isMain
+      ? n.mainName
+      : (look.knownName ?? (joinName.trim() || look.suggestedName || ''));
+    setJoining(true);
+    try {
+      const res = (await ask({
+        type: 'JOIN_NETWORK',
+        url: look.url,
+        networkId: look.sighting.networkId,
+        name: joinName,
+      })) as BasicActionResponse;
+      if (res.ok) {
+        setLook(null);
+        setJoinAddress('');
+        await reload();
+        notify(n.joined(name));
+      } else {
+        notify(res.error ?? t.common.failed, false);
+      }
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  const switchTo = async (entry: SavedNetwork) => {
+    setSwitching(true);
+    try {
+      const res = (await ask({
+        type: 'SWITCH_NETWORK',
+        networkId: entry.profile.networkId,
+      })) as BasicActionResponse;
+      await reload();
+      if (res.ok) {
+        notify(n.joined(nameOf(entry.profile)));
+      } else {
+        notify(res.error ?? t.common.failed, false);
+      }
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  const removeSaved = async (entry: SavedNetwork) => {
+    const res = (await ask({
+      type: 'REMOVE_NETWORK',
+      networkId: entry.profile.networkId,
+    })) as BasicActionResponse;
+    setRemoving(null);
+    await reload();
+    if (!res.ok) notify(res.error ?? t.common.failed, false);
+  };
+
   const compare = async () => {
     setComparing(true);
     try {
@@ -159,7 +257,89 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
     <>
       <p class="lead">{n.intro}</p>
 
+      <section class="group" data-networks>
+        <h2 class="group-title">{n.networksTitle}</h2>
+        <div class="card">
+          {networks.map((entry) => {
+            const id = entry.profile.networkId;
+            const main = isMainNetwork(id);
+            const active = id === activeId;
+            const where = main ? '' : entry.profile.bootstrapPeers[0];
+            return (
+              <div class={`row network${active ? ' is-active' : ''}`} key={id} data-network={id}>
+                <Icon name="globe" />
+                <div class="row-text">
+                  <div class="row-label">
+                    {nameOf(entry.profile)}
+                    {main && <span class="tag">{n.builtIn}</span>}
+                    {active && <span class="tag accent">{n.inUse}</span>}
+                  </div>
+                  <div class="row-hint">
+                    <span class="mono" title={id}>
+                      {id.slice(0, 12)}
+                    </span>
+                    {where && <span class="mono">{hostOf(where)}</span>}
+                  </div>
+                </div>
+                <div class="row-control">
+                  {!active && (
+                    <button
+                      type="button"
+                      class="btn small"
+                      data-switch
+                      disabled={switching}
+                      onClick={() => void switchTo(entry)}
+                    >
+                      {n.switchTo}
+                    </button>
+                  )}
+                  {!main && !active && (
+                    <button
+                      type="button"
+                      class="btn quiet small icon-only"
+                      data-remove-network
+                      title={t.common.remove}
+                      aria-label={t.common.remove}
+                      onClick={() => setRemoving(entry)}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          <Row label={n.joinTitle} hint={n.joinHint} stacked>
+            <form
+              class="inline"
+              data-join
+              onSubmit={(e) => {
+                e.preventDefault();
+                void lookAt();
+              }}
+            >
+              <input
+                class="input grow mono"
+                type="url"
+                inputMode="url"
+                spellcheck={false}
+                placeholder={n.joinPlaceholder}
+                value={joinAddress}
+                onInput={(e) => setJoinAddress((e.target as HTMLInputElement).value)}
+              />
+              <button type="submit" class="btn" disabled={looking || !joinAddress.trim()}>
+                <Icon name="eye" />
+                {looking ? n.looking : n.look}
+              </button>
+            </form>
+          </Row>
+        </div>
+      </section>
+
       <section class="group">
+        <h2 class="group-title">
+          {isMainNetwork(activeId) ? n.nodesOfMain : n.nodesOf(settings.activeNetwork.name)}
+        </h2>
         <div class="group-head">
           <span class={`net-sum ${netTone}`}>
             <i class={`dot ${netTone}`} />
@@ -322,6 +502,130 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
           )}
         </div>
       </details>
+
+      {look?.ok && look.sighting && look.url && (
+        <LookDialog
+          t={t}
+          look={look}
+          name={joinName}
+          setName={setJoinName}
+          busy={joining}
+          onJoin={() => void join()}
+          onClose={() => setLook(null)}
+        />
+      )}
+
+      {removing && (
+        <ConfirmDialog
+          title={n.removeTitle}
+          text={n.removeText(nameOf(removing.profile))}
+          confirmLabel={t.common.remove}
+          cancelLabel={t.common.cancel}
+          danger
+          onConfirm={() => void removeSaved(removing)}
+          onClose={() => setRemoving(null)}
+        />
+      )}
     </>
+  );
+}
+
+/** What the node at the address said about its network, and whether to join it. */
+function LookDialog(props: {
+  t: SectionProps['t'];
+  look: NetworkLookResponse;
+  name: string;
+  setName: (name: string) => void;
+  busy: boolean;
+  onJoin: () => void;
+  onClose: () => void;
+}) {
+  const { t, look } = props;
+  const n = t.options.network;
+  const s = look.sighting!;
+  const isNew = !look.isMain && !look.isActive && !look.knownName;
+  const title = look.isActive
+    ? n.lookTitleActive
+    : look.isMain
+      ? n.lookTitleMain
+      : look.knownName
+        ? n.lookTitleKnown(look.knownName)
+        : n.lookTitle;
+  const siteNames = t.common.siteNames as Record<string, string>;
+  const warnings = [
+    !s.established && n.warnNotEstablished,
+    !s.rulesSupported && n.warnRulesUnsupported,
+    s.anchors === 0 && n.warnNoAnchors,
+  ].filter((w): w is string => Boolean(w));
+  return (
+    <Dialog
+      title={title}
+      closeLabel={t.common.cancel}
+      onClose={props.onClose}
+      busy={props.busy}
+      footer={
+        look.isActive ? (
+          <button type="button" class="btn primary" onClick={props.onClose}>
+            {t.common.close}
+          </button>
+        ) : (
+          <>
+            <button type="button" class="btn" disabled={props.busy} onClick={props.onClose}>
+              {t.common.cancel}
+            </button>
+            <button
+              type="button"
+              class="btn primary"
+              data-confirm
+              disabled={props.busy}
+              onClick={props.onJoin}
+            >
+              {isNew ? n.joinBtn : n.switchBtn}
+            </button>
+          </>
+        )
+      }
+    >
+      <dl class="net-facts" data-look>
+        <dt>{n.fNetworkId}</dt>
+        <dd class="mono wrap" data-network-id>
+          {s.networkId}
+        </dd>
+        <dt>{n.fNode}</dt>
+        <dd>
+          {s.nodeName || hostOf(look.url ?? '')}
+          {s.version && <span class="quiet"> · {n.version(s.version)}</span>}
+        </dd>
+        <dt>{n.fAnchors}</dt>
+        <dd>{n.anchorsCount(s.anchors)}</dd>
+        <dt>{n.fRules}</dt>
+        <dd class="mono">{s.rulesInForce}</dd>
+        {s.sites.length > 0 && (
+          <>
+            <dt>{n.fSites}</dt>
+            <dd>{s.sites.map((site) => siteNames[site] ?? site).join(' · ')}</dd>
+          </>
+        )}
+      </dl>
+      {warnings.map((text) => (
+        <p class="note warn" key={text}>
+          <Icon name="warn" />
+          <span>{text}</span>
+        </p>
+      ))}
+      {isNew && (
+        <label class="dialog-field">
+          <span>{n.fName}</span>
+          <input
+            class="input"
+            type="text"
+            maxLength={40}
+            value={props.name}
+            onInput={(e) => props.setName((e.target as HTMLInputElement).value)}
+          />
+        </label>
+      )}
+      {isNew && <p class="quiet-text">{n.joinNote}</p>}
+    </Dialog>
   );
 }

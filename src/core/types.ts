@@ -112,6 +112,8 @@ export interface MeshNetworkSnapshot {
   /** `false`: the node's program is too old for the rules in force; it refuses writes. */
   rules_supported?: boolean;
   enabled_services: ServiceName[];
+  /** The anchor nodes' keys (older nodes may not say). */
+  anchors?: string[];
   pow?: {
     effective_submit_pow_bits: number;
     effective_vote_pow_bits: number;

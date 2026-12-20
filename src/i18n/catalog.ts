@@ -61,6 +61,8 @@ export interface MessageCatalog {
     netReady: (n: number) => string;
     netDown: string;
     netNone: string;
+    /** Next to the network's state when another network than the main one is in use. */
+    networkIs: (name: string) => string;
     netNeedsAccess: string;
     settings: string;
   };
@@ -160,6 +162,39 @@ export interface MessageCatalog {
       compareOk: (n: number) => string;
       compareNeedMore: string;
       compareMismatch: string;
+      /** The networks the user can switch between (`core/networks.ts`). */
+      networksTitle: string;
+      mainName: string;
+      builtIn: string;
+      inUse: string;
+      switchTo: string;
+      removeTitle: string;
+      removeText: (name: string) => string;
+      joinTitle: string;
+      joinHint: string;
+      joinPlaceholder: string;
+      look: string;
+      looking: string;
+      lookTitle: string;
+      lookTitleMain: string;
+      lookTitleActive: string;
+      lookTitleKnown: (name: string) => string;
+      fNetworkId: string;
+      fNode: string;
+      fAnchors: string;
+      anchorsCount: (n: number) => string;
+      fRules: string;
+      fSites: string;
+      fName: string;
+      warnNotEstablished: string;
+      warnRulesUnsupported: string;
+      warnNoAnchors: string;
+      joinNote: string;
+      joinBtn: string;
+      switchBtn: string;
+      joined: (name: string) => string;
+      nodesOf: (name: string) => string;
+      nodesOfMain: string;
     };
     identity: {
       intro: string;
@@ -320,6 +355,13 @@ export interface MessageCatalog {
     listFull: string;
     identityRetired: string;
     cannotRemoveActive: string;
+    networkChanged: string;
+    networkListFull: string;
+    unknownNetwork: string;
+    cannotRemoveNetwork: string;
+    networkNeedsAccess: string;
+    networkUnreachable: string;
+    notANode: string;
     /** Every node in reach asks for far more proof-of-work than usual. */
     powTooHigh: string;
     /** A wait, as it is put into the sentences of `refused`: "5 minutes", "3 hours". */

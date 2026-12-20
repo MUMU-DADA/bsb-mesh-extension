@@ -1,6 +1,12 @@
 import type { AvatarBody } from '../core/avatar';
 import { DEFAULT_KEYBINDS, type KeybindConfig } from '../core/keybinds';
-import { MAINNET_PROFILE, type NetworkProfile } from '../core/networks';
+import {
+  MAINNET_PROFILE,
+  readProfile,
+  readSavedNetworks,
+  type NetworkProfile,
+  type SavedNetwork,
+} from '../core/networks';
 import type {
   BuiltinCategory,
   CategoryBehavior,
@@ -32,8 +38,15 @@ export interface PersistedVideoDrafts {
 export interface ExtensionSettings {
   enabled: boolean;
   locale: LocaleSetting;
+  /** The network in use (`core/networks.ts`). */
   activeNetwork: NetworkProfile;
-  customNetworks: NetworkProfile[];
+  /**
+   * Every network the user can switch to, the main network and the one in use included, with
+   * what they chose about its nodes when they last left it. (For the network in use, the three
+   * fields below count, not its entry here.)
+   */
+  savedNetworks: SavedNetwork[];
+  /** The user's own nodes, the pinned node and the community switch: of the network in use. */
   customNodes: string[];
   pinnedNodeUrl: string | null;
   /**
@@ -116,7 +129,7 @@ export const LEGACY_IDENTITY_FIELDS = ['masterSeedHex', 'displayName', 'displayP
 /** Settings a page script may not change: they decide where requests go. */
 export const NETWORK_SETTING_FIELDS = [
   'activeNetwork',
-  'customNetworks',
+  'savedNetworks',
   'customNodes',
   'pinnedNodeUrl',
   'useCommunityNodes',
@@ -151,6 +164,12 @@ function rev(value: unknown): number {
 export interface MeshPoolState {
   nodes: MeshNodeRecord[];
   lastDiscoveryAt: number;
+  /**
+   * The network these nodes belong to. A pool of another network than the one in use (an answer
+   * that came in after the user switched) is neither kept nor used. Absent: stored by 0.8.0 or
+   * before, when there was one network.
+   */
+  networkId?: string;
 }
 
 export const STORAGE_KEYS = {
@@ -166,6 +185,11 @@ export const STORAGE_KEYS = {
   USER_VOTES: 'bsb_mesh_user_votes_v1',
   /** The network's announcements as last received, and which of them the user closed. */
   ANNOUNCEMENTS: 'bsb_mesh_announcements_v1',
+  /**
+   * What each network was last given of each identity's name, introduction and picture
+   * (`core/profile-sync.ts`): the identity is the same everywhere, so is what it says of itself.
+   */
+  PROFILE_SYNC: 'bsb_mesh_profile_sync_v1',
 } as const;
 
 export const DEFAULT_CATEGORY_BEHAVIORS: Record<BuiltinCategory, CategoryBehavior> = {
@@ -194,7 +218,7 @@ export function createDefaultSettings(): ExtensionSettings {
     enabled: true,
     locale: 'auto',
     activeNetwork: MAINNET_PROFILE,
-    customNetworks: [],
+    savedNetworks: readSavedNetworks([], MAINNET_PROFILE),
     customNodes: [],
     pinnedNodeUrl: null,
     useCommunityNodes: false,
@@ -237,13 +261,20 @@ export function mergeSettingsWithDefaults(
   for (const field of LEGACY_IDENTITY_FIELDS) {
     delete (raw as Record<string, unknown>)[field];
   }
+  // (A field of versions up to 0.8.0 that was never filled.)
+  delete (raw as Record<string, unknown>).customNetworks;
+  // The main network is always the one this version knows; another stored one as it can be used.
+  const activeNetwork = readProfile(raw.activeNetwork) ?? defaults.activeNetwork;
   return {
     ...defaults,
     ...raw,
     locale: typeof raw.locale === 'string' ? raw.locale : defaults.locale,
-    activeNetwork: raw.activeNetwork?.networkId ? raw.activeNetwork : defaults.activeNetwork,
-    customNetworks: Array.isArray(raw.customNetworks) ? raw.customNetworks : defaults.customNetworks,
-    customNodes: Array.isArray(raw.customNodes) ? raw.customNodes : defaults.customNodes,
+    activeNetwork,
+    savedNetworks: readSavedNetworks(raw.savedNetworks, activeNetwork),
+    customNodes: Array.isArray(raw.customNodes)
+      ? raw.customNodes.filter((u): u is string => typeof u === 'string')
+      : defaults.customNodes,
+    pinnedNodeUrl: typeof raw.pinnedNodeUrl === 'string' ? raw.pinnedNodeUrl : null,
     useCommunityNodes: raw.useCommunityNodes === true,
     enabledSites: {
       ...defaults.enabledSites,

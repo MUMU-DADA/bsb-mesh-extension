@@ -140,6 +140,12 @@ export function applyNetworkSnapshot(
     version: snapshot.version || existing.version,
     networkId: snapshot.network_id,
     genesisHash: snapshot.genesis_hash,
+    // Whether it is an anchor node, as it says itself (for the page only: an address the user
+    // gave to join a network is not taken for an anchor node's).
+    isAnchor:
+      Array.isArray(snapshot.anchors) && snapshot.node_pubkey
+        ? snapshot.anchors.includes(snapshot.node_pubkey)
+        : existing.isAnchor,
     established: snapshot.established !== false && snapshot.rules_supported !== false,
     activeRulesVersion:
       typeof snapshot.active_rules_version === 'number'

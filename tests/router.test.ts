@@ -174,6 +174,14 @@ describe('mesh node router & consensus verification', () => {
       applyNetworkSnapshot(node, { ...snapshot, established: false }, MAINNET_PROFILE.networkId)
         ?.established,
     ).toBe(false);
+    // Whether it is an anchor node: as it says itself, if it says.
+    expect(updated?.isAnchor).toBe(true);
+    const withAnchors = { ...snapshot, anchors: ['bb', 'cc'] };
+    expect(applyNetworkSnapshot(node, withAnchors, MAINNET_PROFILE.networkId)?.isAnchor).toBe(false);
+    expect(
+      applyNetworkSnapshot(node, { ...withAnchors, node_pubkey: 'cc' }, MAINNET_PROFILE.networkId)
+        ?.isAnchor,
+    ).toBe(true);
   });
 
   it('rests a failing node longer each time and remembers response times of real requests', () => {

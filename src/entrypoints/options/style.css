@@ -384,6 +384,56 @@ a.row.link .ico {
   color: var(--warn-ink);
 }
 
+/* ---- Networks ---- */
+
+.row.network > .ico {
+  flex: none;
+  color: var(--ink3);
+}
+
+.row.network.is-active > .ico {
+  color: var(--accent-ink);
+}
+
+.net-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 7px 16px;
+  margin: 0 0 14px;
+  font-size: 13.5px;
+}
+
+.net-facts dt {
+  color: var(--ink2);
+}
+
+.net-facts dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.net-facts .mono.wrap {
+  font-size: 12.5px;
+}
+
+.net-facts .quiet {
+  color: var(--ink2);
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+  font-weight: 550;
+}
+
+.quiet-text {
+  color: var(--ink2);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
 .more {
   margin-bottom: 22px;
 }

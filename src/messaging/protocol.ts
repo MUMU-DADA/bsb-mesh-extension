@@ -10,6 +10,7 @@ import type {
 } from '../core/types';
 import type { Announcement } from '../core/announcements';
 import type { AvatarBody } from '../core/avatar';
+import type { NetworkSighting } from '../core/networks';
 import type { ExtensionSettings, PersistedVideoDrafts } from '../storage/schema';
 
 export interface SubmitSegmentInput {
@@ -113,7 +114,21 @@ export type ExtensionRequest =
   /** The announcements the user has not closed; asks a node again if what is kept is old. */
   | { type: 'GET_ANNOUNCEMENTS' }
   /** Closes one announcement (`key` = `anchor:updatedAt`). */
-  | { type: 'DISMISS_ANNOUNCEMENT'; key: string };
+  | { type: 'DISMISS_ANNOUNCEMENT'; key: string }
+  /**
+   * Asks the node at `url` which network it belongs to, before the user decides to join it
+   * (`core/networks.ts`). Changes nothing.
+   */
+  | { type: 'LOOK_AT_NETWORK'; url: string }
+  /**
+   * Joins the network of the node at `url` and puts it in use. `networkId` is the one the user
+   * saw and agreed to: if the node names another one now, nothing is done.
+   */
+  | { type: 'JOIN_NETWORK'; url: string; networkId: string; name: string }
+  /** Puts a network of the list in use. */
+  | { type: 'SWITCH_NETWORK'; networkId: string }
+  /** Takes a network out of the list (not the main network, not the one in use). */
+  | { type: 'REMOVE_NETWORK'; networkId: string };
 
 export interface MeshStatusResponse {
   networkName: string;
@@ -274,3 +289,17 @@ export interface ExportKeyResponse extends BasicActionResponse {
 }
 
 export type ConsensusResponse = ConsensusCheckResult;
+
+/** What a node said about its network, for the user to decide whether to join it. */
+export interface NetworkLookResponse extends BasicActionResponse {
+  /** The address as it will be kept. */
+  url?: string;
+  sighting?: NetworkSighting;
+  isMain?: boolean;
+  /** It is the network in use already. */
+  isActive?: boolean;
+  /** The name it has in the list, if the user joined it before. */
+  knownName?: string | null;
+  /** What it is called unless the user names it: the host of the address. */
+  suggestedName?: string;
+}
