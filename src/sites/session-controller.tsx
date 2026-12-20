@@ -739,6 +739,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         hiddenSegmentCount={hiddenCount}
         fullLabels={engine.getFullVideoLabels()}
         primaryPoi={engine.getPrimaryPoi()}
+        promptHighlight={(settings.categoryBehaviors.poi_highlight ?? 'show_only') !== 'auto_skip'}
         activeChapter={activeChapter}
         lockedCategories={lockedCategories}
         lockReasons={lockReasons}
@@ -768,6 +769,10 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         onCloseToast={() => {
           if (toast?.kind === 'manual_prompt' && toast.segment) {
             engine.dismissManualPrompt(toast.segment.UUID);
+          }
+          // (Without this the note about a long mute would come back at the next tick.)
+          if (toast?.kind === 'muted' && toast.segment) {
+            engine.dismissMuteNote(toast.segment.UUID);
           }
           clearToast();
           renderOverlay();
@@ -1339,7 +1344,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       }
     }
 
-    if (result.activeMute) {
+    if (result.activeMute && !engine.isMuteNoteDismissed(result.activeMute.UUID)) {
       if (toast?.kind !== 'muted' || toast.segment?.UUID !== result.activeMute.UUID) {
         setTransientToast({ kind: 'muted', segment: result.activeMute });
         rendered = true;

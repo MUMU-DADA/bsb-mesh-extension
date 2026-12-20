@@ -88,6 +88,29 @@ describe('PlaybackEngine state machine', () => {
     expect(leave.desiredMuted).toBe(false);
   });
 
+  it('keeps a closed mute note closed while the mute goes on, until the next video', () => {
+    const engine = new PlaybackEngine();
+    engine.setSegments(
+      // (A long sponsor read over the music, marked to be muted; the user skips sponsors.)
+      [seg({ UUID: 'm1', segment: [40, 400], category: 'sponsor', actionType: 'mute' })],
+      { sponsor: 'auto_skip' },
+    );
+    const opts = { isAdPlaying: false, videoDuration: 600 };
+    expect(engine.tick(41, { ...opts, currentlyMuted: false }).desiredMuted).toBe(true);
+    expect(engine.isMuteNoteDismissed('m1')).toBe(false);
+
+    engine.dismissMuteNote('m1');
+    // The sound stays off: closing the note is not "unmute".
+    const later = engine.tick(200, { ...opts, currentlyMuted: true });
+    expect(later.activeMute?.UUID).toBe('m1');
+    expect(later.desiredMuted).toBeUndefined();
+    expect(engine.isMuteNoteDismissed('m1')).toBe(true);
+
+    // Another video (or the same one opened again): its notes are new.
+    engine.resetPlaybackState();
+    expect(engine.isMuteNoteDismissed('m1')).toBe(false);
+  });
+
   it('respects user who was already muted before entering a mute segment', () => {
     const engine = new PlaybackEngine();
     engine.setSegments(

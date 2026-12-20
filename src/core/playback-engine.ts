@@ -112,6 +112,8 @@ export class PlaybackEngine {
   private readonly skippedUuids = new Set<string>();
   private readonly unskippedUuids = new Set<string>();
   private readonly dismissedPromptUuids = new Set<string>();
+  /** Mutes whose note the user closed: the sound stays off, the note stays away. */
+  private readonly dismissedMuteNoteUuids = new Set<string>();
   private readonly manuallyUnmutedUuids = new Set<string>();
   private readonly locallyHiddenUuids = new Set<string>();
 
@@ -160,6 +162,7 @@ export class PlaybackEngine {
     this.skippedUuids.clear();
     this.unskippedUuids.clear();
     this.dismissedPromptUuids.clear();
+    this.dismissedMuteNoteUuids.clear();
     this.manuallyUnmutedUuids.clear();
     this.locallyHiddenUuids.clear();
     this.activeMutedUuid = null;
@@ -457,6 +460,18 @@ export class PlaybackEngine {
 
   dismissManualPrompt(uuid: string): void {
     this.dismissedPromptUuids.add(uuid);
+  }
+
+  /**
+   * The user closed the note about a mute. The mute goes on (the note has its own button for the
+   * sound); only the note is not shown again for this mute while the video stays.
+   */
+  dismissMuteNote(uuid: string): void {
+    this.dismissedMuteNoteUuids.add(uuid);
+  }
+
+  isMuteNoteDismissed(uuid: string): boolean {
+    return this.dismissedMuteNoteUuids.has(uuid);
   }
 
   overrideUnmute(): boolean {

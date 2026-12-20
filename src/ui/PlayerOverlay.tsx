@@ -40,6 +40,8 @@ export interface PlayerOverlayProps {
   hiddenSegmentCount: number;
   fullLabels: readonly SkipSegment[];
   primaryPoi: SkipSegment | null;
+  /** Offer the jump to the highlight in the picture (not when the extension jumps there itself). */
+  promptHighlight: boolean;
   activeChapter: SkipSegment | null;
   lockedCategories: readonly SegmentCategory[];
   lockReasons: Readonly<Partial<Record<SegmentCategory, string>>>;
@@ -88,8 +90,20 @@ export interface PlayerOverlayProps {
 /** The colour of a note that is not about a segment. */
 const PLAIN_NOTE_COLOR = '#338ced';
 
-/** How long the label for the whole video stays in the picture after the pointer last moved. */
+/**
+ * How long the labels at the top left (what the whole video is, the chapter) stay in the picture
+ * after the pointer last moved or the chapter changed.
+ */
 const WHOLE_LABEL_SHOWN_MS = 6_000;
+
+/**
+ * The prompt to jump to the highlight shows once per highlight, while the highlight still lies
+ * ahead, for this long. After that the bolt in the site's control bar is the way there (the
+ * reference extension, too, shows "skip to highlight" in its control bar for a few seconds only).
+ */
+const HIGHLIGHT_PROMPT_MS = 6_000;
+/** A highlight closer than this (seconds) does not lie ahead any more: playback is there. */
+const HIGHLIGHT_AHEAD_S = 1;
 
 export function PlayerOverlay(props: PlayerOverlayProps) {
   const t = getMessages(props.locale);
@@ -102,11 +116,13 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const form = useSubmitForm(props, t, setFeedback);
 
-  // In the picture the label for the whole video steps aside after a few seconds and comes back
-  // while the pointer moves over the player (as the site's own controls do).
+  // In the picture the labels at the top left (what the whole video is, the chapter) step aside
+  // after a few seconds, and come back while the pointer moves over the player (as the site's own
+  // controls do) and when the chapter changes. A chapter can last the whole video.
   const wholeInPicture = props.showFullLabels && !labelsHidden && props.fullLabels.length > 0;
+  const cornerInPicture = wholeInPicture || Boolean(props.activeChapter?.description);
   useEffect(() => {
-    if (!wholeInPicture) return;
+    if (!cornerInPicture) return;
     const shadow = rootRef.current?.getRootNode() as ShadowRoot | undefined;
     const player = shadow?.host?.parentElement ?? null;
     let timer = 0;
@@ -121,7 +137,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
       window.clearTimeout(timer);
       player?.removeEventListener('pointermove', wake);
     };
-  }, [wholeInPicture]);
+  }, [cornerInPicture, props.activeChapter?.UUID]);
 
   useEffect(() => {
     setTab(props.initialTab);
@@ -130,6 +146,27 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
   useEffect(() => {
     setLabelsHidden(false);
   }, [props.fullLabels.length]);
+
+  // The prompt to jump to the highlight: once per highlight, while the highlight still lies ahead,
+  // for a few seconds. It is over for good once it goes, whatever made it go: the time is up,
+  // playback reached the highlight (by itself or by the jump), it was closed, another video came.
+  const [promptOver, setPromptOver] = useState<string | null>(null);
+  const poi = props.promptHighlight ? props.primaryPoi : null;
+  const promptFor =
+    poi !== null &&
+    promptOver !== poi.UUID &&
+    props.currentTime < poi.segment[0] - HIGHLIGHT_AHEAD_S
+      ? poi
+      : null;
+  const promptUuid = promptFor?.UUID ?? null;
+  useEffect(() => {
+    if (promptUuid === null) return;
+    const timer = window.setTimeout(() => setPromptOver(promptUuid), HIGHLIGHT_PROMPT_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setPromptOver(promptUuid);
+    };
+  }, [promptUuid]);
 
   const colorOf = (category: SegmentCategory) => getCategoryColor(category, props.categoryColors);
   const label = (category: SegmentCategory) => getCategoryLabel(props.locale, category);
@@ -165,7 +202,6 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
   };
 
   const note = props.toast;
-  const highlight = props.primaryPoi;
   const saved = props.netDuration.autoSkippedSeconds;
   const facts = [
     props.isChannelWhitelisted
@@ -199,7 +235,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
           ))}
 
         {props.activeChapter?.description && (
-          <div class="pill plain glass">
+          <div class={`pill plain glass${labelsQuiet ? ' quiet' : ''}`}>
             <span class="dot" style={{ background: colorOf('chapter') }} />
             <span class="pill-text">{props.activeChapter.description}</span>
           </div>
@@ -249,16 +285,22 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
           </div>
         )}
 
-        {highlight && Math.abs(props.currentTime - highlight.segment[0]) > 4 && (
-          <button
-            type="button"
-            class="jump glass"
-            onClick={() => props.onSeekTo(highlight.segment[0])}
-          >
-            <Icon name="bolt" />
-            <span>{p.jumpToHighlight}</span>
-            <span class="num">{formatTime(highlight.segment[0])}</span>
-          </button>
+        {promptFor && (
+          <div class="jump glass">
+            <button
+              type="button"
+              class="go"
+              onClick={() => {
+                setPromptOver(promptFor.UUID);
+                props.onSeekTo(promptFor.segment[0]);
+              }}
+            >
+              <Icon name="bolt" />
+              <span>{p.jumpToHighlight}</span>
+              <span class="num">{formatTime(promptFor.segment[0])}</span>
+            </button>
+            <IconButton icon="close" title={p.close} onClick={() => setPromptOver(promptFor.UUID)} />
+          </div>
         )}
 
         {note && (

@@ -145,7 +145,8 @@ button {
 .in:focus-visible,
 .sel:focus-visible,
 .chip:focus-visible,
-.time:focus-visible {
+.time:focus-visible,
+.jump .go:focus-visible {
   outline: 2px solid var(--accent-ink);
   outline-offset: 1px;
 }
@@ -215,12 +216,13 @@ button {
   padding-right: 12px;
 }
 
-/* The label for the whole video steps aside by itself (and stays while it has the keyboard). */
-.pill.whole {
+/* The labels at the top left (the whole video, the chapter) step aside by themselves (and stay
+   while they have the keyboard). */
+.tl .pill {
   transition: opacity 0.35s ease;
 }
 
-.pill.whole.quiet:not(:focus-within) {
+.tl .pill.quiet:not(:focus-within) {
   opacity: 0;
   pointer-events: none;
 }
@@ -405,27 +407,45 @@ button {
   }
 }
 
+/* The prompt to jump to the highlight: the jump itself, and a button that closes it. */
 .jump {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 2px;
   height: 32px;
-  padding: 0 13px 0 10px;
+  padding: 0 3px 0 0;
   border-radius: 999px;
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 550;
-  cursor: pointer;
 }
 
 .jump:hover {
   border-color: var(--line2);
 }
 
-.jump .ico {
+.jump .go {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.jump .go .ico {
   color: var(--warn);
   fill: currentColor;
   stroke: none;
+}
+
+.jump .ib {
+  min-width: 26px;
+  height: 26px;
+  border-radius: 999px;
 }
 
 .jump .num {
