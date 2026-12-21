@@ -7,10 +7,10 @@ Clean-room, native post-quantum multi-site browser extension for **[bsb-mesh](ht
 | Browser | Where |
 | --- | --- |
 | Chrome, Brave, Vivaldi and other Chromium browsers | [Chrome Web Store](https://chromewebstore.google.com/detail/jaampimpapgpnjllkpgkhiijljjecimd) |
-| Microsoft Edge | in review at Edge Add-ons; until then from the Chrome Web Store, or the package by hand |
-| Firefox 140+ | in review at Firefox Add-ons; until then as a temporary add-on |
+| Microsoft Edge | [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/gfeiafbediognkedginhpicgibbkaegf) |
+| Firefox 140+ | [Firefox Add-ons (AMO)](https://addons.mozilla.org/firefox/addon/bsb-mesh/) |
 
-The [install page](https://mumu-dada.github.io/bsb-mesh-extension/) (中文 / English) picks the right one for your browser and shows step by step how to install the package from the [latest release](https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest) by hand.
+The [install page](https://mumu-dada.github.io/bsb-mesh-extension/) (中文 / English) picks the right store for your browser and shows step by step how to install by hand from the [latest release](https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest) (unpacked `.zip` for Chromium, Mozilla-signed `.xpi` for Firefox).
 
 ## Highlights
 

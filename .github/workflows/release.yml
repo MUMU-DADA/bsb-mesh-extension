@@ -131,7 +131,8 @@ jobs:
           {
             echo "### Artifacts"
             echo "- **Chrome / Edge / Chromium MV3**: \`bsb-mesh-extension-${VER}-chrome.zip\`"
-            echo "- **Firefox MV3 (140+)**: \`bsb-mesh-extension-${VER}-firefox.zip\`"
+            echo "- **Firefox MV3 (140+, Mozilla-signed offline install)**: \`bsb-mesh-extension-${VER}-firefox.xpi\` *(attached after Firefox Add-ons review via \`Attach Signed Firefox XPI\` workflow)*"
+            echo "- **Firefox MV3 (unsigned, for AMO submission / temporary debug)**: \`bsb-mesh-extension-${VER}-firefox.zip\`"
             echo "- **Firefox Review Source Archive**: \`bsb-mesh-extension-${VER}-sources.zip\`"
             echo "- **Checksums**: \`SHA256SUMS.txt\`"
             if [[ -n "${MIRROR_BASE}" ]]; then
@@ -139,7 +140,7 @@ jobs:
               echo ""
               echo "### Mirror Downloads / 国内加速直链"
               echo "- [Chrome / Edge MV3 (\`bsb-mesh-extension-${VER}-chrome.zip\`)](${BASE}/${TAG}/bsb-mesh-extension-${VER}-chrome.zip)"
-              echo "- [Firefox MV3 (\`bsb-mesh-extension-${VER}-firefox.zip\`)](${BASE}/${TAG}/bsb-mesh-extension-${VER}-firefox.zip)"
+              echo "- [Firefox MV3 unsigned debug (\`bsb-mesh-extension-${VER}-firefox.zip\`)](${BASE}/${TAG}/bsb-mesh-extension-${VER}-firefox.zip)"
               echo "- [SHA256SUMS.txt](${BASE}/${TAG}/SHA256SUMS.txt)"
             fi
           } > release-body.md

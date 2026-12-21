@@ -1,0 +1,156 @@
+name: Attach Signed Firefox XPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing GitHub Release tag matching the approved AMO version (e.g. v0.8.2)"
+        required: true
+        type: string
+      amo_slug:
+        description: "Firefox Add-ons (AMO) slug"
+        required: false
+        default: "bsb-mesh"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  attach-signed-xpi:
+    name: Fetch, Verify & Attach Mozilla-Signed XPI
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fetch and verify Mozilla-signed XPI from AMO
+        id: fetch
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          AMO_SLUG: ${{ inputs.amo_slug }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid tag '${TAG}' (expected vX.Y.Z)"
+            exit 1
+          fi
+          if [[ ! "${AMO_SLUG}" =~ ^[a-z0-9-]+$ ]]; then
+            echo "::error::Invalid AMO slug '${AMO_SLUG}'"
+            exit 1
+          fi
+
+          VER="${TAG#v}"
+          XPI_NAME="bsb-mesh-extension-${VER}-firefox.xpi"
+
+          # Ensure target GitHub Release exists before doing anything else.
+          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null
+
+          # Query public AMO v5 API and verify the live public version matches TAG.
+          curl -fsSL "https://addons.mozilla.org/api/v5/addons/addon/${AMO_SLUG}/" -o amo.json
+          python3 - "${VER}" <<'PY'
+          import json, sys
+
+          want_ver = sys.argv[1]
+          data = json.load(open("amo.json", "r", encoding="utf-8"))
+          status = data.get("status")
+          cv = data.get("current_version") or {}
+          got_ver = cv.get("version")
+          f = cv.get("file") or {}
+          url = f.get("url") or ""
+          h = f.get("hash") or ""
+
+          if status != "public":
+              sys.exit(f"AMO addon status is {status!r}, expected 'public'")
+          if got_ver != want_ver:
+              sys.exit(f"AMO current_version is {got_ver!r}, expected {want_ver!r} (wait for AMO approval first)")
+          if not url.startswith("https://addons.mozilla.org/"):
+              sys.exit(f"Unexpected AMO file URL: {url!r}")
+          if not h.startswith("sha256:") or len(h) != 71:
+              sys.exit(f"Unexpected AMO SHA-256 hash: {h!r}")
+
+          with open("amo_meta.env", "w", encoding="utf-8") as out:
+              out.write(f"AMO_XPI_URL={url}\n")
+              out.write(f"AMO_XPI_SHA256={h.split(':', 1)[1]}\n")
+          PY
+          source amo_meta.env
+
+          curl -fsSL "${AMO_XPI_URL}" -o "${XPI_NAME}"
+          ACTUAL_SHA256="$(sha256sum "${XPI_NAME}" | awk '{print $1}')"
+          if [[ "${ACTUAL_SHA256}" != "${AMO_XPI_SHA256}" ]]; then
+            echo "::error::SHA-256 mismatch: got ${ACTUAL_SHA256}, AMO reported ${AMO_XPI_SHA256}"
+            exit 1
+          fi
+          echo "Verified AMO SHA-256: ${ACTUAL_SHA256}"
+
+          # Verify Mozilla signature presence and manifest invariants inside the signed XPI.
+          python3 - "${XPI_NAME}" "${VER}" <<'PY'
+          import json, sys, zipfile
+
+          path, want_ver = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(path, "r") as zf:
+              names = set(zf.namelist())
+              if "META-INF/mozilla.rsa" not in names or "META-INF/manifest.mf" not in names:
+                  sys.exit("XPI is missing Mozilla META-INF signature files")
+              manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+              if manifest.get("version") != want_ver:
+                  sys.exit(f"manifest.json version {manifest.get('version')!r} != {want_ver!r}")
+              gecko_id = (manifest.get("browser_specific_settings") or {}).get("gecko", {}).get("id")
+              if gecko_id != "bsb-mesh@mumudada.xyz":
+                  sys.exit(f"Unexpected gecko.id: {gecko_id!r}")
+              if manifest.get("permissions") != ["storage"]:
+                  sys.exit(f"Unexpected permissions: {manifest.get('permissions')!r}")
+              print(f"Verified Mozilla-signed XPI {path} (v{want_ver}, gecko.id={gecko_id})")
+          PY
+
+          echo "ver=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "xpi_name=${XPI_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "xpi_sha256=${ACTUAL_SHA256}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload signed XPI and update SHA256SUMS.txt on Release
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          VER: ${{ steps.fetch.outputs.ver }}
+          XPI_NAME: ${{ steps.fetch.outputs.xpi_name }}
+          XPI_SHA256: ${{ steps.fetch.outputs.xpi_sha256 }}
+          MIRROR_BASE: ${{ vars.RELEASE_MIRROR_BASE_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # Update SHA256SUMS.txt idempotently (preserve existing zip entries, replace/append xpi).
+          rm -f SHA256SUMS.txt
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "SHA256SUMS.txt" --output SHA256SUMS.txt || touch SHA256SUMS.txt
+          grep -v -F "  ${XPI_NAME}" SHA256SUMS.txt > SHA256SUMS.next || true
+          printf '%s  %s\n' "${XPI_SHA256}" "${XPI_NAME}" >> SHA256SUMS.next
+          mv SHA256SUMS.next SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+          gh release upload "${TAG}" "${XPI_NAME}" SHA256SUMS.txt \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber
+
+          # Add direct mirror download line for the signed XPI to Release notes if mirror is configured.
+          if [[ -n "${MIRROR_BASE}" ]]; then
+            BASE="${MIRROR_BASE%/}"
+            XPI_MIRROR_URL="${BASE}/${TAG}/${XPI_NAME}"
+            gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body' > body.md
+            if ! grep -qF "${XPI_MIRROR_URL}" body.md; then
+              python3 - "${XPI_NAME}" "${XPI_MIRROR_URL}" <<'PY'
+          import sys
+
+          name, url = sys.argv[1], sys.argv[2]
+          body = open("body.md", "r", encoding="utf-8").read()
+          line = f"- [Firefox MV3 Mozilla-signed / 官方签名直装 (`{name}`)]({url})"
+          marker = "### Mirror Downloads / 国内加速直链\n"
+          if marker in body:
+              body = body.replace(marker, marker + line + "\n", 1)
+          else:
+              body = body.rstrip() + "\n\n" + marker + line + "\n"
+          with open("body.md", "w", encoding="utf-8") as f:
+              f.write(body)
+          PY
+              gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file body.md
+            fi
+          fi
