@@ -46,24 +46,27 @@ jobs:
           # Ensure target GitHub Release exists before doing anything else.
           gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null
 
-          # Query public AMO v5 API and verify the live public version matches TAG.
-          curl -fsSL "https://addons.mozilla.org/api/v5/addons/addon/${AMO_SLUG}/" -o amo.json
+          # Query public AMO v5 direct version endpoint (avoids stale addon-level CDN cache
+          # right after approval and works for any approved version tag).
+          curl -fsSL "https://addons.mozilla.org/api/v5/addons/addon/${AMO_SLUG}/versions/${VER}/" -o amo.json
           python3 - "${VER}" <<'PY'
           import json, sys
 
           want_ver = sys.argv[1]
           data = json.load(open("amo.json", "r", encoding="utf-8"))
-          status = data.get("status")
-          cv = data.get("current_version") or {}
-          got_ver = cv.get("version")
-          f = cv.get("file") or {}
+          channel = data.get("channel")
+          got_ver = data.get("version")
+          f = data.get("file") or {}
+          file_status = f.get("status")
           url = f.get("url") or ""
           h = f.get("hash") or ""
 
-          if status != "public":
-              sys.exit(f"AMO addon status is {status!r}, expected 'public'")
+          if channel != "listed":
+              sys.exit(f"AMO version channel is {channel!r}, expected 'listed'")
           if got_ver != want_ver:
-              sys.exit(f"AMO current_version is {got_ver!r}, expected {want_ver!r} (wait for AMO approval first)")
+              sys.exit(f"AMO version is {got_ver!r}, expected {want_ver!r}")
+          if file_status != "public":
+              sys.exit(f"AMO file status is {file_status!r}, expected 'public' (wait for AMO approval first)")
           if not url.startswith("https://addons.mozilla.org/"):
               sys.exit(f"Unexpected AMO file URL: {url!r}")
           if not h.startswith("sha256:") or len(h) != 71:
