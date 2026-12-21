@@ -359,6 +359,23 @@ export interface MessageCatalog {
       source: string;
       server: string;
       license: string;
+      /** Telling the developer about a fault of the extension. */
+      feedback: string;
+      feedbackHint: string;
+      issue: string;
+      issueHint: string;
+      mail: string;
+      diagnostics: string;
+      diagnosticsHint: string;
+      copy: string;
+      copied: string;
+      copyFailed: string;
+      showDiagnostics: string;
+      hideDiagnostics: string;
+      /** Bans and limits are not the developer's: whom to ask instead. */
+      appeal: string;
+      appealHint: string;
+      openGovernance: string;
     };
   };
   /** What the background worker answers when something cannot be done. */

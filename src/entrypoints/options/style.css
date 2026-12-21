@@ -1313,3 +1313,42 @@ a.row.link .ico {
   color: var(--bad-ink);
   font-size: 13px;
 }
+
+/* About → Feedback: what "copy diagnostics" puts into the clipboard, shown on request. */
+
+.row + .row.diag {
+  border-top: 0;
+}
+
+.row.diag {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 0;
+  padding-top: 6px;
+}
+
+.row.diag .btn .ico {
+  width: 13px;
+  height: 13px;
+  transition: transform 0.12s;
+}
+
+.row.diag .btn[aria-expanded='true'] .ico {
+  transform: rotate(90deg);
+}
+
+.diag-text {
+  align-self: stretch;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: var(--r-s);
+  background: var(--card2);
+  color: var(--ink2);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

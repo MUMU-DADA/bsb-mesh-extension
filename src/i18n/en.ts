@@ -384,6 +384,23 @@ export const EN: MessageCatalog = {
       source: 'Source code',
       server: 'The node software, bsb-mesh',
       license: 'Licence',
+      feedback: 'Feedback',
+      feedbackHint: 'Something wrong with the extension? Tell its developer, best with the diagnostics below.',
+      issue: 'Report a problem on GitHub',
+      issueHint: 'Needs a GitHub account',
+      mail: 'Email the developer',
+      diagnostics: 'Diagnostics',
+      diagnosticsHint:
+        'Version, browser, network and how the nodes answer. Only copied to the clipboard, never sent; no keys, no history, no node addresses.',
+      copy: 'Copy',
+      copied: 'Copied',
+      copyFailed: 'Could not copy: select the text below instead',
+      showDiagnostics: 'Show what is copied',
+      hideDiagnostics: 'Hide',
+      appeal: 'Banned or limited?',
+      appealHint:
+        "That is not up to the developer. Bans are decided by the anchor nodes of your network together, limits are each node's own setting: ask their operators. The Governance page of a node's console lists the contacts they published.",
+      openGovernance: 'Open the Governance page',
     },
   },
   errors: {
