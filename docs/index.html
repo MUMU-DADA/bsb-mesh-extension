@@ -702,10 +702,11 @@
             <span class="zh">1. 获取 Userscripts（App Store）</span>
             <span class="en">1. Get Userscripts (App Store)</span>
           </a>
-          <a class="btn primary" href="bsb-mesh.user.js" target="_blank" rel="noopener">
-            <span class="zh">2. 打开 bsb-mesh 脚本</span>
-            <span class="en">2. Open the bsb-mesh script</span>
+          <a class="btn primary" data-mirror="mirrorUserscript" href="bsb-mesh.user.js" target="_blank" rel="noopener">
+            <span class="zh" data-mirrored="2. 打开 bsb-mesh 脚本（国内加速）" data-plain="2. 打开 bsb-mesh 脚本">2. 打开 bsb-mesh 脚本</span>
+            <span class="en" data-mirrored="2. Open the bsb-mesh script (mirror)" data-plain="2. Open the bsb-mesh script">2. Open the bsb-mesh script</span>
           </a>
+          <a class="btn" data-only-mirrored="mirrorUserscript" href="bsb-mesh.user.js" target="_blank" rel="noopener" hidden>GitHub Pages</a>
         </div>
         <ol class="steps">
           <li>
@@ -778,7 +779,8 @@
     // A faster copy of the newest packages for visitors who reach GitHub badly: the full address
     // of each file (one that always leads to the newest release). Empty: only GitHub is offered.
     mirrorChrome: 'https://dl.mumudada.xyz/bsb-mesh-extension/v0.8.3/bsb-mesh-extension-0.8.3-chrome.zip',
-    mirrorFirefox: 'https://dl.mumudada.xyz/bsb-mesh-extension/v0.8.2/bsb-mesh-extension-0.8.2-firefox.xpi'
+    mirrorFirefox: 'https://dl.mumudada.xyz/bsb-mesh-extension/v0.8.2/bsb-mesh-extension-0.8.2-firefox.xpi',
+    mirrorUserscript: 'https://dl.mumudada.xyz/bsb-mesh-extension/v0.8.3/bsb-mesh.user.js'
   };
   // ---------------------------------------------------------------------------------------------
 
