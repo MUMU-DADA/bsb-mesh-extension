@@ -1,19 +1,27 @@
+import { IS_USERSCRIPT } from '../core/edition';
 import type { SegmentCategory } from '../core/types';
 import type { LocaleCode, LocaleSetting } from '../storage/schema';
 import type { MessageCatalog } from './catalog';
 import { EN } from './en';
+import { USERSCRIPT_TEXTS, withTexts } from './userscript';
 import { ZH_CN } from './zh-CN';
 
 export type { MessageCatalog } from './catalog';
 
 /**
  * The languages of the interface, each under its own name. To add one: write its catalog
- * (`src/i18n/<code>.ts`), add it here and to `LocaleCode`, and add `public/_locales/<code>/`.
+ * (`src/i18n/<code>.ts`), add it here, to `LocaleCode` and to `userscript.ts`, and add
+ * `public/_locales/<code>/`.
  */
 export const LOCALES: readonly { code: LocaleCode; name: string; catalog: MessageCatalog }[] = [
-  { code: 'zh-CN', name: '简体中文', catalog: ZH_CN },
-  { code: 'en', name: 'English', catalog: EN },
+  { code: 'zh-CN', name: '简体中文', catalog: textsOf('zh-CN', ZH_CN) },
+  { code: 'en', name: 'English', catalog: textsOf('en', EN) },
 ];
+
+/** The script edition says a few things differently (`userscript.ts`). */
+function textsOf(code: LocaleCode, catalog: MessageCatalog): MessageCatalog {
+  return IS_USERSCRIPT ? withTexts(catalog, USERSCRIPT_TEXTS[code]) : catalog;
+}
 
 /** The language everybody gets whose browser speaks none of ours. */
 const FALLBACK: LocaleCode = 'en';

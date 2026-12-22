@@ -49,7 +49,7 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Build and zip Chrome & Firefox packages
+      - name: Build and zip Chrome & Firefox packages, build the userscript
         env:
           # What is published is a release build (wxt.config.ts): without this the packages
           # would call themselves "(Dev)" and mark their requests as a developer's build.
@@ -57,6 +57,7 @@ jobs:
         run: |
           npm run zip
           npm run zip:firefox
+          npm run build:userscript
 
       - name: Enforce manifest & archive hygiene invariants
         shell: bash
@@ -84,13 +85,32 @@ jobs:
             echo "::error::Unexpected local or store-asset file found inside sources archive"
             exit 1
           fi
-          ls -lh dist/bsb-mesh-extension-"${PKG_VER}"-*.zip
+          # The userscript is the published one: its name, this version, and where script managers
+          # find newer ones; and it asks them for nothing but a place to keep its settings.
+          node -e '
+            const script = require("fs").readFileSync("dist/bsb-mesh.user.js", "utf8");
+            const header = script.slice(0, script.indexOf("// ==/UserScript=="));
+            const values = (key) => [...header.matchAll(new RegExp(`^// @${key} +(.+)$`, "gm"))].map((found) => found[1]).join(",");
+            const expected = {
+              name: "bsb-mesh",
+              version: process.argv[1],
+              updateURL: "https://mumu-dada.github.io/bsb-mesh-extension/bsb-mesh.meta.js",
+              downloadURL: "https://mumu-dada.github.io/bsb-mesh-extension/bsb-mesh.user.js",
+              grant: "GM.getValue,GM.setValue,GM.deleteValue",
+            };
+            for (const [key, value] of Object.entries(expected)) {
+              if (values(key) !== value) throw new Error(`Unexpected @${key} in the userscript: ${values(key)}`);
+            }
+          ' "${PKG_VER}"
+          ls -lh dist/bsb-mesh-extension-"${PKG_VER}"-*.zip dist/bsb-mesh.user.js
 
       - name: Upload release archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bsb-mesh-extension-packages
-          path: dist/bsb-mesh-extension-*.zip
+          path: |
+            dist/bsb-mesh-extension-*.zip
+            dist/bsb-mesh.user.js
           if-no-files-found: error
 
   publish-release:
@@ -112,13 +132,15 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: dist
         run: |
-          sha256sum bsb-mesh-extension-*.zip > SHA256SUMS.txt
+          sha256sum bsb-mesh-extension-*.zip bsb-mesh.user.js > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: "dist/bsb-mesh-extension-*.zip"
+          subject-path: |
+            dist/bsb-mesh-extension-*.zip
+            dist/bsb-mesh.user.js
 
       - name: Prepare optional mirror download notes
         shell: bash
@@ -133,6 +155,7 @@ jobs:
             echo "- **Chrome / Edge / Chromium MV3**: \`bsb-mesh-extension-${VER}-chrome.zip\`"
             echo "- **Firefox MV3 (140+, Mozilla-signed offline install)**: \`bsb-mesh-extension-${VER}-firefox.xpi\` *(attached after Firefox Add-ons review via \`Attach Signed Firefox XPI\` workflow)*"
             echo "- **Firefox MV3 (unsigned, for AMO submission / temporary debug)**: \`bsb-mesh-extension-${VER}-firefox.zip\`"
+            echo "- **Userscript (for Safari with the Userscripts app)**: \`bsb-mesh.user.js\` *(install it from the [install page](https://mumu-dada.github.io/bsb-mesh-extension/#script), which gets this version a few minutes after the release)*"
             echo "- **Firefox Review Source Archive**: \`bsb-mesh-extension-${VER}-sources.zip\`"
             echo "- **Checksums**: \`SHA256SUMS.txt\`"
             if [[ -n "${MIRROR_BASE}" ]]; then
@@ -152,4 +175,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/bsb-mesh-extension-*.zip
+            dist/bsb-mesh.user.js
             dist/SHA256SUMS.txt

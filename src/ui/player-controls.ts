@@ -1,3 +1,4 @@
+import { CAN_CONTRIBUTE } from '../core/edition';
 import { isMine, mineOrGone, own, removeIfMine } from './own';
 
 export const CTRL_WRAPPER_ID = 'bsb-mesh-player-controls';
@@ -151,7 +152,7 @@ const DRAFT_COLOR = '#fbb315';
 /**
  * Puts three buttons into the site player's own control bar, sized like the site's:
  * - jump to the highlight (only when the video has one),
- * - start / end a mark (red, with a square, while marking),
+ * - start / end a mark (red, with a square, while marking; not in the script edition),
  * - open the panel (with the number of segments, or of segments waiting to be submitted).
  */
 export function syncPlayerControlButtons(
@@ -244,7 +245,7 @@ export function syncPlayerControlButtons(
     });
 
     wrapper.appendChild(poiBtn);
-    wrapper.appendChild(markBtn);
+    if (CAN_CONTRIBUTE) wrapper.appendChild(markBtn);
     wrapper.appendChild(panelBtn);
     controlsBar.prepend(wrapper);
 

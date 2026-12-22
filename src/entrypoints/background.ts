@@ -28,6 +28,7 @@ import {
 import { decodeAvatar, isNoAvatar, NO_AVATAR } from '../core/avatar';
 import { learnInstallType, setClientMarkAllowed } from '../core/client-mark';
 import { labelToShow, MAX_LABEL_IDS_PER_ASK } from '../core/cover-labels';
+import { CAN_CONTRIBUTE } from '../core/edition';
 import { hashPrefixLengthFor, videoIdHashPrefix } from '../core/hash';
 import {
   defaultNetworkName,
@@ -192,6 +193,24 @@ const PAGE_SCRIPT_MESSAGES: ReadonlySet<ExtensionRequest['type']> = new Set([
   'VOTE_SEGMENT',
   'LOAD_DRAFTS',
   'SAVE_DRAFTS',
+]);
+
+/** What takes an identity: not part of the script edition (`core/edition.ts`). */
+const IDENTITY_MESSAGES: ReadonlySet<ExtensionRequest['type']> = new Set([
+  'SUBMIT_SEGMENTS',
+  'VOTE_SEGMENT',
+  'GET_NATIVE_IDENTITY',
+  'GET_CONTRIBUTION',
+  'LIST_IDENTITIES',
+  'IMPORT_MASTER_SEED',
+  'NEW_IDENTITY',
+  'SWITCH_IDENTITY',
+  'REMOVE_IDENTITY',
+  'EXPORT_IDENTITY_KEY',
+  'SET_DISPLAY_NAME',
+  'SET_BIO',
+  'SET_AVATAR',
+  'DEACTIVATE_IDENTITY',
 ]);
 
 interface CachedSegmentPayload {
@@ -2102,7 +2121,7 @@ async function lookAtNetwork(raw: string): Promise<NetworkLookResponse> {
 export default defineBackground(() => {
   closeStorageToPageScripts();
   // Made before anything can change the network in use (`readOrStartProfileSync`).
-  void loadProfileSync().catch(() => undefined);
+  if (CAN_CONTRIBUTE) void loadProfileSync().catch(() => undefined);
   void loadAnnouncements().then(showAnnouncementBadge);
   if (isFirefoxFamily()) {
     // Until the user's consent is known, nothing technical is sent.
@@ -2126,6 +2145,9 @@ export default defineBackground(() => {
     const ownPage = isOwnPage(sender);
     if (!ownPage && !PAGE_SCRIPT_MESSAGES.has(message.type)) {
       return Promise.resolve({ ok: false, error: 'Not available to page scripts' });
+    }
+    if (!CAN_CONTRIBUTE && IDENTITY_MESSAGES.has(message.type)) {
+      return Promise.resolve({ ok: false, error: 'Not part of this edition' });
     }
 
     switch (message.type) {

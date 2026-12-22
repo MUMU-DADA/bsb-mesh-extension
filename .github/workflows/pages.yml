@@ -1,0 +1,77 @@
+name: Pages
+
+# The project's site: what is in docs/, and with it the newest published userscript. Script managers
+# install it from there and look there for newer versions. (GitHub hands a release's own files out as
+# downloads, and Userscripts for Safari installs a script only from a tab that shows it.)
+#
+# Needs Settings > Pages > Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - ".github/workflows/pages.yml"
+  # (Runs on the default branch, also after a tag: a tag may not deploy to the site itself.)
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-site:
+    name: Assemble & Publish the Site
+    # After the release workflow only when it made a release: not after a dry run or a failure.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Put the newest published userscript next to docs/
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp -r docs site
+          TAG="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=50" --jq \
+            '[.[] | select((.draft or .prerelease) | not) | select(any(.assets[]; .name == "bsb-mesh.user.js"))][0].tag_name // ""')"
+          if [[ -z "${TAG}" ]]; then
+            echo "::warning::No release has a userscript yet: the site goes out without it"
+            exit 0
+          fi
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir release \
+            --pattern bsb-mesh.user.js --pattern SHA256SUMS.txt
+          (cd release && grep -F "  bsb-mesh.user.js" SHA256SUMS.txt | sha256sum --check --strict -)
+          grep -qE "^// @version +${TAG#v}$" release/bsb-mesh.user.js
+          cp release/bsb-mesh.user.js site/
+          # The header alone, which script managers ask for when they look for a newer version.
+          sed -n '/^\/\/ ==UserScript==$/,/^\/\/ ==\/UserScript==$/p' release/bsb-mesh.user.js > site/bsb-mesh.meta.js
+          test -s site/bsb-mesh.meta.js
+          echo "Userscript ${TAG} is on the site"
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+      - name: Publish
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

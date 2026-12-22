@@ -12,6 +12,7 @@
  */
 import { render } from 'preact';
 import { getCategoryColor } from '../core/categories';
+import { CAN_CONTRIBUTE } from '../core/edition';
 import type { SegmentCategory, SkipSegment } from '../core/types';
 import { getCategoryLabel, getMessages } from '../i18n';
 import type { NotePlace } from '../sites/adapter';
@@ -46,6 +47,9 @@ const WHOLE_NOTE_CSS = `
   border-radius: 999px;
   font-size: 12px;
   white-space: nowrap;
+}
+.chip.bare {
+  padding-right: 8px;
 }
 .dot {
   flex: none;
@@ -120,16 +124,24 @@ function WholeVideoNote(props: WholeVideoNoteProps) {
   return (
     <span class="row">
       {props.labels.map((whole) => (
-        <span class="chip" key={whole.UUID} data-category={whole.category}>
+        <span
+          class={`chip${CAN_CONTRIBUTE ? '' : ' bare'}`}
+          key={whole.UUID}
+          data-category={whole.category}
+        >
           <span class="dot" style={{ background: getCategoryColor(whole.category, props.categoryColors) }} />
           <span>{t.player.wholeVideo(getCategoryLabel(props.locale, whole.category))}</span>
-          <span class="sep" />
-          <VoteButtons
-            t={t}
-            own={props.userVotes[whole.UUID]}
-            votes={whole.votes}
-            onVote={(kind) => props.onVote(whole.UUID, kind)}
-          />
+          {CAN_CONTRIBUTE && (
+            <>
+              <span class="sep" />
+              <VoteButtons
+                t={t}
+                own={props.userVotes[whole.UUID]}
+                votes={whole.votes}
+                onVote={(kind) => props.onVote(whole.UUID, kind)}
+              />
+            </>
+          )}
         </span>
       ))}
     </span>

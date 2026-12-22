@@ -205,8 +205,8 @@
     section.sec { margin-top: 92px; }
     h2 { font-size: 31px; font-weight: 650; letter-spacing: -0.018em; line-height: 1.25; }
     .sub { margin-top: 7px; color: var(--ink2); text-wrap: pretty; }
-    .install { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 34px 5px; margin-top: 34px; }
-    .opt { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding: 26px 34px 0 0; }
+    .install { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 34px 5px; margin-top: 34px; }
+    .opt { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding: 26px 26px 0 0; }
     .opt::before { position: absolute; top: 0; right: 0; left: 0; height: 3px; border-radius: 1.5px; background: var(--track); content: ""; }
     .opt h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 11px; font-size: 21px; font-weight: 650; }
     .opt p { flex: 1; margin: 7px 0 18px; color: var(--ink2); font-size: 15px; text-wrap: pretty; }
@@ -285,9 +285,9 @@
     .wire .node img { width: 36px; height: 36px; border-radius: 9px; }
 
     /* Installing by hand. */
-    .by-hand { display: grid; grid-template-columns: minmax(0, 264px) minmax(0, 1fr); gap: 26px 56px; }
+    .by-hand { display: grid; grid-template-columns: minmax(0, 292px) minmax(0, 1fr); gap: 26px 48px; }
     .tabs { display: inline-flex; gap: 3px; margin-top: 22px; padding: 4px; border-radius: 12px; background: var(--tint); }
-    .tabs button { padding: 7px 17px; border: 0; border-radius: 9px; background: none; color: var(--ink2); font-size: 15px; font-weight: 550; cursor: pointer; }
+    .tabs button { padding: 7px 12px; white-space: nowrap; border: 0; border-radius: 9px; background: none; color: var(--ink2); font-size: 15px; font-weight: 550; cursor: pointer; }
     .tabs button[aria-selected="true"] { background: var(--page); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16); color: var(--ink); }
     .how { display: none; }
     .how.on { display: block; }
@@ -323,6 +323,7 @@
     footer a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 
     @media (max-width: 1060px) {
+      .install { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .top-in { flex-wrap: wrap; gap: 0 20px; padding-top: 12px; }
       .nav { flex: 1 1 100%; order: 3; max-width: none; }
       .nav-item { min-height: 46px; }
@@ -355,6 +356,7 @@
       .bar.tight { flex-wrap: wrap; }
       h2 { font-size: 26px; }
     }
+    @media (max-width: 370px) { .nav-item { padding: 0 2px; font-size: 12.5px; } }
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       .film *, .pnote, .get.flash .btn.primary { animation: none !important; }
@@ -373,7 +375,7 @@
       <a class="nav-item" href="#top"><span class="zh">看效果</span><span class="en">See it work</span></a>
       <a class="nav-item" href="#install"><span class="zh">安装</span><span class="en">Install</span></a>
       <a class="nav-item" href="#after"><span class="zh">装上之后</span><span class="en">Once installed</span></a>
-      <a class="nav-item" href="#manual"><span class="zh">离线安装</span><span class="en">Manual install</span></a>
+      <a class="nav-item" href="#manual"><span class="zh">其他装法</span><span class="en">Other ways</span></a>
       <i class="nav-head" aria-hidden="true"></i>
     </nav>
     <div class="links">
@@ -400,8 +402,8 @@
         <a id="others" href="#install" hidden><span class="zh">其他浏览器</span><span class="en">Other browsers</span></a>
       </div>
       <p class="note-mobile">
-        <span class="zh">这是给电脑上的浏览器用的扩展。请在电脑上用 Chrome、Edge 或 Firefox 打开这个页面。</span>
-        <span class="en">This is an extension for desktop browsers. Please open this page in Chrome, Edge or Firefox on a computer.</span>
+        <span class="zh">bsb-mesh 用在电脑上的浏览器里。请在电脑上用 Chrome、Edge、Firefox 或 Safari 打开这个页面。</span>
+        <span class="en">bsb-mesh is for desktop browsers. Please open this page in Chrome, Edge, Firefox or Safari on a computer.</span>
       </p>
     </div>
 
@@ -481,7 +483,7 @@
 
   <section class="sec" id="install">
     <h2><span class="zh">安装</span><span class="en">Install</span></h2>
-    <p class="sub"><span class="zh">从商店安装，之后自动更新。</span><span class="en">From your browser's store, with automatic updates.</span></p>
+    <p class="sub"><span class="zh">从商店安装，之后自动更新。Safari 用油猴脚本版。</span><span class="en">From your browser's store, with automatic updates. For Safari there is a userscript.</span></p>
     <div class="install">
       <div class="opt" data-browser="chrome">
         <h3>Chrome <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h3>
@@ -525,6 +527,19 @@
         </a>
         <span class="more"><a href="#manual" data-tab="firefox"><span class="zh">打不开商店？用官方签名离线包</span><span class="en">Store out of reach? Install the signed .xpi</span></a></span>
         <span class="more" data-while-waiting="firefoxStore"><a href="#manual" data-tab="firefox"><span class="zh">离线安装的步骤在下面</span><span class="en">The steps for that are below</span></a></span>
+      </div>
+
+      <div class="opt" data-browser="safari">
+        <h3>Safari <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h3>
+        <p>
+          <span class="zh">装成油猴脚本：跳过、提示和设置都一样，只是不能标注和投票。</span>
+          <span class="en">As a userscript. It skips, offers and is set up the same way; only marking and voting are missing.</span>
+        </p>
+        <a class="btn primary" data-tab="script" href="#manual">
+          <span class="zh">在 Safari 里安装</span>
+          <span class="en">Get it for Safari</span>
+        </a>
+        <span class="more"><a href="settings.html" target="_blank" rel="noopener"><span class="zh">装好了？打开设置</span><span class="en">Installed? Open the settings</span></a></span>
       </div>
     </div>
   </section>
@@ -575,14 +590,15 @@
 
   <section class="sec by-hand" id="manual">
     <div>
-      <h2><span class="zh">离线安装</span><span class="en">Manual install</span></h2>
+      <h2><span class="zh">其他装法</span><span class="en">Other ways</span></h2>
       <p class="sub">
-        <span class="zh">打不开商店，或者想离线留一份时用。安装包和上架商店的是同一份。</span>
-        <span class="en">For when a store is out of reach, or you want an offline copy. The package is the same one listed in the stores.</span>
+        <span class="zh">打不开商店时，用离线安装包，和上架商店的是同一份。用 Safari 的，装油猴脚本。</span>
+        <span class="en">The package, for when a store is out of reach: the same one listed in the stores. And the userscript, for Safari.</span>
       </p>
       <div class="tabs" role="tablist">
         <button type="button" role="tab" data-how="chromium" aria-selected="true">Chrome / Edge</button>
         <button type="button" role="tab" data-how="firefox" aria-selected="false">Firefox</button>
+        <button type="button" role="tab" data-how="script" aria-selected="false">Safari</button>
       </div>
     </div>
 
@@ -680,6 +696,54 @@
           <span class="en">This <code>.xpi</code> is signed by Mozilla (Firefox Add-ons): it stays installed across restarts, keeps your identity and settings, and updates automatically when Firefox can reach the store. Right after a new release, while Mozilla is still signing the new <code>.xpi</code>, install from the store above or use the previous release's <code>.xpi</code> (for temporary testing, <code>-firefox.zip</code> can also be loaded in <code>about:debugging</code>).</span>
         </p>
       </div>
+      <div class="how" data-how="script" id="script">
+        <div class="get">
+          <a class="btn" href="https://apps.apple.com/app/userscripts/id1463298887" target="_blank" rel="noopener">
+            <span class="zh">1. 获取 Userscripts（App Store）</span>
+            <span class="en">1. Get Userscripts (App Store)</span>
+          </a>
+          <a class="btn primary" href="bsb-mesh.user.js" target="_blank" rel="noopener">
+            <span class="zh">2. 打开 bsb-mesh 脚本</span>
+            <span class="en">2. Open the bsb-mesh script</span>
+          </a>
+        </div>
+        <ol class="steps">
+          <li>
+            <div>
+            <h3><span class="zh">装好脚本管理器 Userscripts</span><span class="en">Get Userscripts, a script manager</span></h3>
+            <p>
+              <span class="zh">它免费、开源，在 App Store 里。装好后打开一次，再到 Safari 的「设置 → 扩展」里勾选它，网站权限选「始终允许」。</span>
+              <span class="en">It is free, open source and in the App Store. Open it once, then switch it on in Safari under Settings → Extensions and allow it on every website.</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar"><span class="chip">&lt;/&gt;</span><span style="color:var(--ink)">Userscripts</span><span class="flip" style="margin-left:auto"><i></i></span></div></div>
+          </li>
+          <li>
+            <div>
+            <h3><span class="zh">打开脚本，点 Userscripts 安装</span><span class="en">Open the script and install it</span></h3>
+            <p>
+              <span class="zh">用上面的按钮打开脚本，会看到一整页代码。点工具栏上的 Userscripts 图标，再点「Click to install」，最后点「Install」。</span>
+              <span class="en">The button above opens the script, a page full of code. Click the Userscripts icon in the toolbar, then “Click to install”, then “Install”.</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar"><span>Userscript Detected:</span><span class="chip hot">Click to install</span></div></div>
+          </li>
+          <li>
+            <div>
+            <h3><span class="zh">完成</span><span class="en">Done</span></h3>
+            <p>
+              <span class="zh">打开一个视频试试。想改设置，点播放器里的 bsb-mesh 图标，再点面板右上角的「设置」，也可以直接打开<a href="settings.html" target="_blank" rel="noopener">设置页</a>。</span>
+              <span class="en">Open a video to try it. For the settings, click the bsb-mesh icon in the player and then the settings button at the top of the panel, or go straight to the <a href="settings.html" target="_blank" rel="noopener">settings page</a>.</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar"><img src="assets/icon-128.png" alt="" width="26" height="26" style="border-radius:6px"><span style="color:var(--ink)">bsb-mesh</span><span class="chip" style="margin-left:auto"><span class="zh">设置</span><span class="en">Settings</span></span></div></div>
+          </li>
+        </ol>
+        <p class="tip">
+          <span class="zh">Userscripts 不会自己换成新版本：点它的图标，在更新里点「Check Updates」。Chrome、Edge 和 Firefox 请从商店装扩展，还能标注和投票。</span>
+          <span class="en">Userscripts does not update scripts by itself: click its icon, then the update button and “Check Updates”. In Chrome, Edge and Firefox get the extension from the store: it also lets you mark and vote.</span>
+        </p>
+      </div>
       <p class="check">
         <span class="zh">每个发布版本都附带 <code>SHA256SUMS.txt</code> 和构建来源证明，可以核对下载到的文件；见 <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases" rel="noopener">GitHub 上的发布页</a>。</span>
         <span class="en">Every release comes with <code>SHA256SUMS.txt</code> and a build provenance attestation to check your download against; see the <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases" rel="noopener">releases on GitHub</a>.</span>
@@ -751,7 +815,8 @@
   // --- which browser is this
   var ua = navigator.userAgent || '';
   var mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-  var browser = /Edg\//.test(ua) ? 'edge' : /Firefox\//.test(ua) ? 'firefox' : /Chrome\//.test(ua) ? 'chrome' : 'other';
+  var browser = /Edg\//.test(ua) ? 'edge' : /Firefox\//.test(ua) ? 'firefox' : /Chrome\//.test(ua) ? 'chrome' :
+    /Version\/[\d.]+.*Safari\//.test(ua) ? 'safari' : 'other';
   if (mobile) root.setAttribute('data-device', 'mobile');
   each('.opt', function (opt) {
     if (!mobile && opt.getAttribute('data-browser') === browser) {
@@ -765,7 +830,7 @@
     each('.tabs button', function (b) { b.setAttribute('aria-selected', String(b.getAttribute('data-how') === how)); });
     each('.how', function (h) { h.classList.toggle('on', h.getAttribute('data-how') === how); });
   };
-  showTab(browser === 'firefox' ? 'firefox' : 'chromium');
+  showTab(browser === 'firefox' ? 'firefox' : browser === 'safari' ? 'script' : 'chromium');
   each('.tabs button', function (b) {
     b.addEventListener('click', function () { showTab(b.getAttribute('data-how')); });
   });
@@ -822,6 +887,15 @@
       setTimeout(function () { get.classList.add('flash'); }, 500);
     });
   });
+
+  // (`…/#script`, as the network's nodes link to it: the steps for the script.)
+  var toTheScript = function () {
+    if (location.hash !== '#script') return;
+    showTab('script');
+    document.getElementById('manual').scrollIntoView();
+  };
+  toTheScript();
+  window.addEventListener('hashchange', toTheScript);
 
   // --- the film: twenty made-up minutes about a bowl of noodles, the same video the extension's own
   // settings page plays. It treats its segments as the extension does when it is new: sponsors and

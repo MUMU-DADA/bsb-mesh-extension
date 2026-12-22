@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatTime, getCategoryColor } from '../core/categories';
+import { CAN_CONTRIBUTE } from '../core/edition';
 import type { NetDurationSummary, PreviewMode } from '../core/playback-engine';
 import type { DraftSegment, SegmentCategory, ServiceName, SkipSegment } from '../core/types';
 import { getCategoryLabel, getMessages } from '../i18n';
@@ -82,6 +83,8 @@ export interface PlayerOverlayProps {
   onCancelMark: () => void;
   onRefreshSegments: () => void;
   onCloseDrawer: () => void;
+  /** Opens the settings page. Only the script edition has this button: it has no toolbar popup. */
+  onOpenSettings?: () => void;
   onAddDraft: (draft: DraftSegment) => void;
   onRemoveDraft: (id: string) => void;
   onSubmitDrafts: () => Promise<{ ok: boolean; count?: number; error?: string }>;
@@ -223,13 +226,17 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
             <div class={`pill whole glass${labelsQuiet ? ' quiet' : ''}`} key={whole.UUID}>
               <span class="dot" style={{ background: colorOf(whole.category) }} />
               <span class="pill-text">{p.wholeVideo(label(whole.category))}</span>
-              <span class="pill-sep" />
-              <VoteButtons
-                t={t}
-                own={props.userVotes[whole.UUID]}
-                votes={whole.votes}
-                onVote={(kind) => void vote(whole.UUID, kind)}
-              />
+              {CAN_CONTRIBUTE && (
+                <>
+                  <span class="pill-sep" />
+                  <VoteButtons
+                    t={t}
+                    own={props.userVotes[whole.UUID]}
+                    votes={whole.votes}
+                    onVote={(kind) => void vote(whole.UUID, kind)}
+                  />
+                </>
+              )}
               <IconButton icon="close" title={p.hideLabel} onClick={() => setLabelsHidden(true)} />
             </div>
           ))}
@@ -330,6 +337,9 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
               <strong>{t.common.appName}</strong>
               {facts.length > 0 && <span>{facts.join(' · ')}</span>}
             </div>
+            {props.onOpenSettings && (
+              <IconButton icon="sliders" title={t.popup.settings} onClick={props.onOpenSettings} />
+            )}
             <IconButton icon="refresh" title={t.popup.reload} onClick={props.onRefreshSegments} />
             <IconButton icon="close" title={p.close} onClick={props.onCloseDrawer} />
           </header>
@@ -348,24 +358,26 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
             </div>
           )}
 
-          <nav class="tabs">
-            <button
-              type="button"
-              class={`tab${tab === 'segments' ? ' on' : ''}`}
-              onClick={() => setTab('segments')}
-            >
-              {p.tabSegments}
-              <span class="count num">{props.segments.length}</span>
-            </button>
-            <button
-              type="button"
-              class={`tab${tab === 'submit' ? ' on' : ''}`}
-              onClick={() => setTab('submit')}
-            >
-              {p.tabSubmit}
-              {props.drafts.length > 0 && <span class="count num">{props.drafts.length}</span>}
-            </button>
-          </nav>
+          {CAN_CONTRIBUTE && (
+            <nav class="tabs">
+              <button
+                type="button"
+                class={`tab${tab === 'segments' ? ' on' : ''}`}
+                onClick={() => setTab('segments')}
+              >
+                {p.tabSegments}
+                <span class="count num">{props.segments.length}</span>
+              </button>
+              <button
+                type="button"
+                class={`tab${tab === 'submit' ? ' on' : ''}`}
+                onClick={() => setTab('submit')}
+              >
+                {p.tabSubmit}
+                {props.drafts.length > 0 && <span class="count num">{props.drafts.length}</span>}
+              </button>
+            </nav>
+          )}
 
           <div class="panel-body">
             {feedback && (
@@ -375,7 +387,7 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
               </div>
             )}
 
-            {tab === 'segments' ? (
+            {!CAN_CONTRIBUTE || tab === 'segments' ? (
               <SegmentsTab
                 t={t}
                 locale={props.locale}

@@ -1,5 +1,6 @@
 import { render } from 'preact';
 import { formatTime } from '../core/categories';
+import { CAN_CONTRIBUTE, IS_USERSCRIPT } from '../core/edition';
 import { DEFAULT_VIDEO_FPS, FrameRateDetector, stepByFrames } from '../core/frame-timing';
 import { isEditableEventTarget, matchesKeybind } from '../core/keybinds';
 import { makePreviewKey, PlaybackEngine, type PreviewMode } from '../core/playback-engine';
@@ -794,6 +795,11 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
           drawerOpen = false;
           renderOverlay();
         }}
+        onOpenSettings={
+          IS_USERSCRIPT
+            ? () => void window.open(browser.runtime.getURL(''), '_blank', 'noopener')
+            : undefined
+        }
         onAddDraft={(draft) => {
           drafts = [...drafts, draft];
           void persistDraftsForCurrentMedia();
@@ -1461,7 +1467,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       handleTogglePanel();
       return;
     }
-    if (matchesKeybind(event, kb.toggleMark)) {
+    if (CAN_CONTRIBUTE && matchesKeybind(event, kb.toggleMark)) {
       event.preventDefault();
       handleToggleMark();
       return;

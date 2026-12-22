@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { clientChannel, learnInstallType } from '../../../core/client-mark';
+import { clientChannel, clientScriptManager, learnInstallType } from '../../../core/client-mark';
 import { MAINNET_PROFILE } from '../../../core/networks';
 import { resolveLocale } from '../../../i18n';
 import { rulesInForce } from '../../../mesh/router';
@@ -40,6 +40,7 @@ export function AboutSection({ t, settings, meshStatus, notify }: SectionProps) 
     buildDiagnostics({
       version,
       channel,
+      scriptManager: clientScriptManager(),
       userAgent: navigator.userAgent,
       built: (import.meta as unknown as { env?: { BROWSER?: string } }).env?.BROWSER,
       locale: resolveLocale(settings.locale),

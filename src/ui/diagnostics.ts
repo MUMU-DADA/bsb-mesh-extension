@@ -4,12 +4,20 @@
  * they watch: no key, no name, no history, no video, no node address (a node of the user's own
  * may be one nobody else knows). It only goes to the clipboard; nothing is sent anywhere.
  */
-import { osOf, platformOf, type ClientChannel, type ClientPlatform } from '../core/client-mark';
+import {
+  osOf,
+  platformOf,
+  type ClientChannel,
+  type ClientPlatform,
+  type ScriptManagerName,
+} from '../core/client-mark';
 import type { NodeState } from './node-state';
 
 export interface DiagnosticsInput {
   version: string;
   channel: ClientChannel;
+  /** The script manager that runs the script edition; an extension has none. */
+  scriptManager?: ScriptManagerName;
   userAgent: string;
   /** The browser the build was made for (`import.meta.env.BROWSER`). */
   built?: string;
@@ -46,7 +54,7 @@ export function buildDiagnostics(d: DiagnosticsInput): string {
   const platform = platformOf(d.userAgent, d.built);
   const count = (state: NodeState) => d.nodes.filter((s) => s === state).length;
   return [
-    `bsb-mesh-extension ${plain(d.version)} (${d.channel})`,
+    `bsb-mesh-extension ${plain(d.version)} (${d.channel}${d.scriptManager ? `, run by ${d.scriptManager}` : ''})`,
     `browser: ${platform} ${browserMajor(d.userAgent, platform)}, ${osOf(d.userAgent)}; pages in ${plain(d.locale)}`,
     `network: ${d.mainNetwork ? 'main network' : 'another network'} "${plain(d.networkName)}", rules ${d.rulesVersion}`,
     `nodes: ${d.nodes.length} known; ${count('ok')} answered, ${count('idle')} not asked yet, ` +

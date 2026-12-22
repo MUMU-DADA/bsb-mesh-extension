@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>bsb-mesh</title>
+  <link rel="icon" href="assets/icon-128.png">
+  <!--
+    The settings page of the script edition. The page is empty: the script draws the settings into it
+    (src/userscript/main.tsx), and what is set there stays in the script manager. Whoever comes here
+    without the script reads where to get it. The address must stay as it is: the script has it.
+  -->
+  <style>
+    :root { color-scheme: light dark; --page: #ffffff; --ink: #131517; --ink2: #4c5258; --accent: #2176d9; --on-accent: #ffffff; }
+    @media (prefers-color-scheme: dark) { :root { --page: #17191c; --ink: #f1f2f4; --ink2: #b6bcc3; --accent: #3f95f2; --on-accent: #06101c; } }
+    body { display: grid; place-items: center; min-height: 100vh; margin: 0; background: var(--page); color: var(--ink); font: 16px/1.65 system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif; }
+    /* (The script needs a moment: until then there is nothing to say.) */
+    main { box-sizing: border-box; max-width: 560px; padding: 32px 24px; text-align: center; animation: late 0.3s 1.6s both; }
+    @keyframes late { from { opacity: 0; } }
+    img { border-radius: 14px; }
+    h1 { margin: 20px 0 8px; font-size: 25px; line-height: 1.3; }
+    p { margin: 0 0 8px; color: var(--ink2); text-wrap: pretty; }
+    a { display: inline-block; margin-top: 16px; padding: 10px 22px; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+    [lang="en"], .en [lang="zh-CN"] { display: none; }
+    .en [lang="en"] { display: block; }
+  </style>
+</head>
+<body>
+  <main id="main">
+    <img src="assets/icon-128.png" width="64" height="64" alt="">
+    <div lang="zh-CN">
+      <h1>这里是油猴脚本版的设置页</h1>
+      <p>设置要由脚本画出来。看到这段话，说明 bsb-mesh 脚本还没有装好，或者在脚本管理器里被停用了。</p>
+      <p>装的是浏览器扩展的话，设置在工具栏的 bsb-mesh 图标里。</p>
+      <a href="./#script">安装脚本</a>
+    </div>
+    <div lang="en">
+      <h1>The settings page of the userscript</h1>
+      <p>The script draws the settings here. If you can read this, the bsb-mesh script is not installed, or it is switched off in your script manager.</p>
+      <p>With the browser extension, the settings are behind the bsb-mesh button in the toolbar.</p>
+      <a href="./#script">Get the script</a>
+    </div>
+  </main>
+  <script>
+    if (!/^zh/i.test(navigator.language || '')) document.getElementById('main').className = 'en';
+  </script>
+</body>
+</html>

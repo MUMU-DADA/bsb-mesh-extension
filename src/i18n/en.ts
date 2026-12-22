@@ -449,6 +449,7 @@ export const EN: MessageCatalog = {
         'edge-store': 'Edge Add-ons',
         amo: 'Firefox Add-ons',
         github: 'GitHub package',
+        userscript: 'Userscript',
         other: 'Other source',
       },
       network: 'Network',

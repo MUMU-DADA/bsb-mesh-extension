@@ -1,5 +1,6 @@
 /** The "segments" side of the panel: what the community marked in this video. */
 import { useState } from 'preact/hooks';
+import { CAN_CONTRIBUTE } from '../../core/edition';
 import type { PreviewMode } from '../../core/playback-engine';
 import type { SegmentCategory, SkipSegment } from '../../core/types';
 import { getCategoryLabel, type MessageCatalog } from '../../i18n';
@@ -80,19 +81,23 @@ export function SegmentsTab(props: {
                   }
                 />
               )}
-              <VoteButtons
-                t={t}
-                own={props.userVotes[seg.UUID]}
-                onVote={(vote) => props.onVote(seg.UUID, vote)}
-              />
-              <IconButton
-                icon="tags"
-                title={p.changeCategory}
-                onClick={() => {
-                  setPickingFor(pickingFor === seg.UUID ? null : seg.UUID);
-                  setPicked(seg.category);
-                }}
-              />
+              {CAN_CONTRIBUTE && (
+                <>
+                  <VoteButtons
+                    t={t}
+                    own={props.userVotes[seg.UUID]}
+                    onVote={(vote) => props.onVote(seg.UUID, vote)}
+                  />
+                  <IconButton
+                    icon="tags"
+                    title={p.changeCategory}
+                    onClick={() => {
+                      setPickingFor(pickingFor === seg.UUID ? null : seg.UUID);
+                      setPicked(seg.category);
+                    }}
+                  />
+                </>
+              )}
             </div>
             {pickingFor === seg.UUID && (
               <div class="seg-extra">

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { CAN_CONTRIBUTE } from '../../core/edition';
 import { getMessages, resolveLocale } from '../../i18n';
 import type { MeshStatusResponse } from '../../messaging/protocol';
 import { ask } from '../../messaging/channel';
@@ -17,7 +18,7 @@ import { ShortcutsSection } from './sections/Shortcuts';
 import type { SectionProps } from './sections/shared';
 
 /** The sections in the order of the bar at the top: what one sets most often comes first. */
-const SECTIONS = [
+const ALL_SECTIONS = [
   'general',
   'categories',
   'shortcuts',
@@ -29,7 +30,9 @@ const SECTIONS = [
   'about',
 ] as const;
 
-type SectionId = (typeof SECTIONS)[number];
+type SectionId = (typeof ALL_SECTIONS)[number];
+
+const SECTIONS = ALL_SECTIONS.filter((id) => CAN_CONTRIBUTE || id !== 'identity');
 
 /** The section the address names (`options.html#network`), or the first one. */
 function sectionFromHash(): SectionId {
@@ -189,7 +192,7 @@ export function OptionsApp() {
           {section === 'shortcuts' && <ShortcutsSection {...props} />}
           {section === 'creators' && <CreatorsSection {...props} />}
           {section === 'network' && <NetworkSection {...props} />}
-          {section === 'identity' && <IdentitySection {...props} />}
+          {CAN_CONTRIBUTE && section === 'identity' && <IdentitySection {...props} />}
           {section === 'privacy' && <PrivacySection {...props} />}
           {section === 'backup' && <BackupSection {...props} />}
           {section === 'about' && <AboutSection {...props} />}

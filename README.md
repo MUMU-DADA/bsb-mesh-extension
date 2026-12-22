@@ -9,6 +9,7 @@ Clean-room, native post-quantum multi-site browser extension for **[bsb-mesh](ht
 | Chrome, Brave, Vivaldi and other Chromium browsers | [Chrome Web Store](https://chromewebstore.google.com/detail/jaampimpapgpnjllkpgkhiijljjecimd) |
 | Microsoft Edge | [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/gfeiafbediognkedginhpicgibbkaegf) |
 | Firefox 140+ | [Firefox Add-ons (AMO)](https://addons.mozilla.org/firefox/addon/bsb-mesh/) |
+| Safari | [Userscript](https://mumu-dada.github.io/bsb-mesh-extension/#script), for the free script manager [Userscripts](https://github.com/quoid/userscripts) (skips like the extension; no marking and voting) |
 
 The [install page](https://mumu-dada.github.io/bsb-mesh-extension/) (中文 / English) picks the right store for your browser and shows step by step how to install by hand from the [latest release](https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest) (unpacked `.zip` for Chromium, Mozilla-signed `.xpi` for Firefox).
 
@@ -54,6 +55,9 @@ npm run dev
 npm run build:all
 npm run zip
 npm run zip:firefox
+
+# The userscript: dist/bsb-mesh.user.js (a test build; BSB_BUILD_CHANNEL=release for a published one)
+npm run build:userscript
 ```
 
 ### Load in Firefox (`about:debugging`)

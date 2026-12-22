@@ -1,3 +1,4 @@
+import { IS_USERSCRIPT } from '../core/edition';
 import { readKeyring, type Keyring } from './keyring';
 import { readStoredIdentity, STORAGE_KEYS, type StoredIdentity } from './schema';
 
@@ -126,11 +127,14 @@ function places<T>(key: string): { storage: Place<T>; db: Place<T> } {
         await browser.storage.local.remove(key);
       },
     },
-    db: {
-      get: () => dbGet<unknown>(key),
-      set: (value) => dbSet(key, value),
-      remove: () => dbDelete(key),
-    },
+    // (The script edition holds no identity, and the database it could open is the website's.)
+    db: IS_USERSCRIPT
+      ? { get: async () => undefined, set: async () => undefined, remove: async () => undefined }
+      : {
+          get: () => dbGet<unknown>(key),
+          set: (value) => dbSet(key, value),
+          remove: () => dbDelete(key),
+        },
   };
 }
 

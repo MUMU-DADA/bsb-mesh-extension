@@ -22,10 +22,20 @@
 | `src/i18n/` | One catalog per language (`zh-CN.ts`, `en.ts`) of the type in `catalog.ts`; `index.ts` picks the language: the user's choice, else the browser's (`auto`) |
 | `src/entrypoints/` | WXT entrypoints: `background.ts`, per-site `*.content.ts`, `popup/`, `options/` (one file per section in `options/sections/`). The settings page has the look of the network's console: the sections are the chapters of the bar at the top, and a page with something to show opens with a dark stage (`Stage` in `sections/shared.tsx`), whose colours live in `options/style.css` alone. What stands on a stage is in `options/preview/`: `SamplePage.tsx` (a small video page that follows the switches of the general section), `SampleBar.tsx` (the made-up video as a progress bar, played with the user's settings; it stays in view while the user goes down the categories), `NodeMap.tsx` (the nodes in use by the time they take to answer). None of them asks a node or a site anything |
 
+## The Userscript
+
+`npm run build:userscript` makes a second edition from the same source: one file for a script manager (`dist/bsb-mesh.user.js`), for Safari. There is no second code base to keep: a change to the extension is a change to the script.
+
+- `scripts/build-userscript.mjs` bundles everything and puts `src/userscript/browser.ts` in the place of `browser.*`: the background worker runs in the page next to the page script, a message to it is a call, and what it stores goes to the script manager (`GM.getValue`, `GM.setValue`, `GM.deleteValue`, nothing else is asked for). `scripts/userscript-header.mjs` writes the header; `tests/userscript.test.ts` compares its pages with those of the content scripts.
+- `src/userscript/main.tsx` starts it: the page script on the video sites, or the settings page on `docs/settings.html`, a page of the project's site that is empty until the script fills it. Its address is also the one place that may change more than a page script may (`isOwnPage` in the background worker). An open video page takes changed settings over when it is looked at again.
+- `src/core/edition.ts` says which edition a build is. Marking, submitting, voting and the identity are left out of the script (`CAN_CONTRIBUTE`): the other scripts of a manager may be able to read what one of them stores. `src/i18n/userscript.ts` holds the few texts that differ.
+- Its requests say `ch=userscript` and, in `via=`, which script manager runs it (`core/client-mark.ts`; the nodes count both).
+- A release attaches the script (`release.yml`), then `pages.yml` puts it on the site next to `docs/`: script managers install it from there and look there for newer versions.
+
 ## Adding a Language
 
 1. Copy `src/i18n/en.ts` to `src/i18n/<code>.ts` and translate it. The type `MessageCatalog` makes the compiler name every text that is missing.
-2. Add the code to `LocaleCode` in `src/storage/schema.ts` and one line to `LOCALES` in `src/i18n/index.ts` (with the language's own name, as the settings page lists it).
+2. Add the code to `LocaleCode` in `src/storage/schema.ts`, one line to `LOCALES` in `src/i18n/index.ts` (with the language's own name, as the settings page lists it), and the few texts of the userscript to `src/i18n/userscript.ts`.
 3. Add `public/_locales/<code with _>/messages.json` with the description the browser and the stores show.
 4. `npm test`: `tests/i18n.test.ts` checks that every language says the same things and has its description.
 
@@ -39,5 +49,5 @@ No text of the interface is written outside the catalogs, the background worker'
    - `matchUrl()`, `extractMediaContext()`, optional `resolveMediaContext()`
    - `isAdPlaying()`, `findVideoElement()`, `findProgressBarHost()`, `findPlayerContainer()`, `findControlsBar()`, `observeNavigation()`
 3. Register the adapter in `src/sites/index.ts`.
-4. Add a dedicated 10-line content script entrypoint `src/entrypoints/<new-site>.content.ts` calling `startSiteSession(new YourAdapter())`.
+4. Add a dedicated 10-line content script entrypoint `src/entrypoints/<new-site>.content.ts` calling `startSiteSession(new YourAdapter())`, and its pages to `MATCHES` in `scripts/userscript-header.mjs`.
 5. Add URL extraction and adapter unit tests under `tests/`.

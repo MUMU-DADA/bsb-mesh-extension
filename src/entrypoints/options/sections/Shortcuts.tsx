@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
+import { CAN_CONTRIBUTE } from '../../../core/edition';
 import { eventToKeybindString, type KeybindConfig } from '../../../core/keybinds';
 import { QuietPage, Row, type SectionProps } from './shared';
 
-const ORDER: readonly (keyof KeybindConfig)[] = [
+const KEYS: readonly (keyof KeybindConfig)[] = [
   'skipOrPoi',
   'undoSkip',
   'toggleMark',
@@ -10,6 +11,7 @@ const ORDER: readonly (keyof KeybindConfig)[] = [
   'stepFrameBack',
   'stepFrameForward',
 ];
+const ORDER = KEYS.filter((key) => CAN_CONTRIBUTE || key !== 'toggleMark');
 
 export function ShortcutsSection({ t, settings, save }: SectionProps) {
   const s = t.options.shortcuts;

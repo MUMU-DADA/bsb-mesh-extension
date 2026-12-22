@@ -429,6 +429,7 @@ export const ZH_CN: MessageCatalog = {
         'edge-store': 'Edge 加载项',
         amo: 'Firefox 附加组件',
         github: 'GitHub 离线包',
+        userscript: '油猴脚本',
         other: '其他来源',
       },
       network: '网络',

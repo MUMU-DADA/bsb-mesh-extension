@@ -4,6 +4,7 @@
  * What a switch is about lights up while the user is at its row.
  */
 import { formatTime, getCategoryColor } from '../../../core/categories';
+import { CAN_CONTRIBUTE } from '../../../core/edition';
 import type { MessageCatalog } from '../../../i18n';
 import type { ExtensionSettings } from '../../../storage/schema';
 import { Icon } from '../../../ui/kit';
@@ -94,7 +95,7 @@ export function SamplePage(props: {
               </span>
               <span class="sp-gap" />
               <span class={part('buttons', 'sp-ours')}>
-                <Icon name="bracket" />
+                {CAN_CONTRIBUTE && <Icon name="bracket" />}
                 <Icon name="list" />
               </span>
               <i class="sp-theirs" />

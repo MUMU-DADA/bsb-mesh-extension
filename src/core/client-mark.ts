@@ -10,9 +10,16 @@
  *
  *   Accept: application/json;client=bsb-mesh-extension;v=0.7.1;ch=cws;platform=chrome;os=windows
  *
+ * The script edition says `ch=userscript` and which script manager runs it:
+ *
+ *   Accept: application/json;client=bsb-mesh-extension;v=0.9.0;ch=userscript;platform=safari;os=macos;via=userscripts
+ *
  * It names nothing about the user or the installation: everybody on the same version, from the
- * same shop, on the same browser and system sends the same line.
+ * same shop, on the same browser and system sends the same line. (A browser asks the node first
+ * when the value is longer than 128 characters: keep it below.)
  */
+import { IS_USERSCRIPT } from './edition';
+
 export const CLIENT_NAME = 'bsb-mesh-extension';
 
 export type ClientPlatform = 'chrome' | 'edge' | 'firefox' | 'safari' | 'opera' | 'other';
@@ -45,9 +52,33 @@ export function osOf(userAgent: string): ClientOs {
  * Where a copy of the extension came from. `dev`: built without the release mark (a developer's
  * or a tester's build). The others are release builds: from the Chrome Web Store, from Edge
  * Add-ons, from Firefox Add-ons (or signed by it), unpacked from the GitHub release, or anything
- * else (another shop, an administrator's policy).
+ * else (another shop, an administrator's policy). `userscript`: a release build of the script.
  */
-export type ClientChannel = 'dev' | 'cws' | 'edge-store' | 'amo' | 'github' | 'other';
+export type ClientChannel =
+  | 'dev'
+  | 'cws'
+  | 'edge-store'
+  | 'amo'
+  | 'github'
+  | 'userscript'
+  | 'other';
+
+/** The script managers that are told apart; any other one is `other`. */
+const SCRIPT_MANAGERS = [
+  'tampermonkey',
+  'violentmonkey',
+  'userscripts',
+  'scriptcat',
+  'greasemonkey',
+  'stay',
+] as const;
+export type ScriptManagerName = (typeof SCRIPT_MANAGERS)[number] | 'other';
+
+/** The manager by the name it gives itself (`GM.info.scriptHandler`). */
+export function scriptManagerOf(handler: string | undefined): ScriptManagerName {
+  const name = (handler ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  return SCRIPT_MANAGERS.find((known) => known === name) ?? 'other';
+}
 
 /** The extension's ID in the Chrome Web Store. */
 export const CHROME_WEB_STORE_ID = 'jaampimpapgpnjllkpgkhiijljjecimd';
@@ -63,6 +94,8 @@ export interface ChannelFacts {
   updateUrl: string | undefined;
   /** `management.getSelf().installType`, once it is known. */
   installType: string | undefined;
+  /** The build is the script, not the extension. */
+  userscript?: boolean;
 }
 
 /**
@@ -72,6 +105,7 @@ export interface ChannelFacts {
  */
 export function channelOf(facts: ChannelFacts): ClientChannel {
   if (facts.build !== 'release') return 'dev';
+  if (facts.userscript) return 'userscript';
   const update = facts.updateUrl ?? '';
   if (facts.firefox) {
     return facts.installType === 'development' ? 'github' : 'amo';
@@ -94,8 +128,11 @@ export function buildClientAccept(
   platform: string,
   os: string,
   channel: string = 'other',
+  /** The script manager; an extension has none. */
+  via?: string,
 ): string {
-  return `application/json;client=${CLIENT_NAME};v=${safe(version, '0')};ch=${safe(channel, 'other')};platform=${safe(platform, 'other')};os=${safe(os, 'other')}`;
+  const mark = `application/json;client=${CLIENT_NAME};v=${safe(version, '0')};ch=${safe(channel, 'other')};platform=${safe(platform, 'other')};os=${safe(os, 'other')}`;
+  return via === undefined ? mark : `${mark};via=${safe(via, 'other')}`;
 }
 
 declare const __BSB_BUILD_CHANNEL__: string | undefined;
@@ -123,7 +160,22 @@ export function clientChannel(): ClientChannel {
   } catch {
     // Not running as an extension (tests).
   }
-  return channelOf({ build: buildChannelMark(), firefox: builtForFirefox(), id, updateUrl, installType });
+  return channelOf({
+    build: buildChannelMark(),
+    firefox: builtForFirefox(),
+    id,
+    updateUrl,
+    installType,
+    userscript: IS_USERSCRIPT,
+  });
+}
+
+/** The script manager this script runs in; `undefined` in the extension. */
+export function clientScriptManager(): ScriptManagerName | undefined {
+  if (!IS_USERSCRIPT) return undefined;
+  // (`script_manager` is what `userscript/browser.ts` puts there.)
+  const { script_manager } = browser.runtime.getManifest() as { script_manager?: string };
+  return scriptManagerOf(script_manager);
 }
 
 /**
@@ -166,6 +218,12 @@ export function clientAccept(): string {
   }
   const userAgent = typeof navigator !== 'undefined' ? (navigator.userAgent ?? '') : '';
   const built = (import.meta as unknown as { env?: { BROWSER?: string } }).env?.BROWSER;
-  cached = buildClientAccept(version, platformOf(userAgent, built), osOf(userAgent), clientChannel());
+  cached = buildClientAccept(
+    version,
+    platformOf(userAgent, built),
+    osOf(userAgent),
+    clientChannel(),
+    clientScriptManager(),
+  );
   return cached;
 }

@@ -40,6 +40,9 @@ jobs:
       - name: Build Chrome & Firefox MV3 bundles
         run: npm run build:all
 
+      - name: Build the userscript
+        run: npm run build:userscript
+
       - name: Enforce manifest permissions and locale invariants
         run: |
           node -e '

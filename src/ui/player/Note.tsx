@@ -1,6 +1,7 @@
 /** The note at the bottom right: skipped, muted, "this part is…", or a plain message. */
 import { useEffect, useState } from 'preact/hooks';
 import { formatTime } from '../../core/categories';
+import { CAN_CONTRIBUTE } from '../../core/edition';
 import type { SegmentCategory, SkipSegment } from '../../core/types';
 import { getCategoryLabel, type MessageCatalog } from '../../i18n';
 import type { LocaleSetting } from '../../storage/schema';
@@ -79,12 +80,16 @@ export function Note(props: {
               <button type="button" class="b" onClick={() => props.onUndo(seg.UUID)}>
                 {p.undo}
               </button>
-              <VoteButtons t={t} own={props.own} onVote={(vote) => props.onVote(seg.UUID, vote)} />
-              <IconButton
-                icon="tags"
-                title={p.changeCategory}
-                onClick={() => setPicking((open) => !open)}
-              />
+              {CAN_CONTRIBUTE && (
+                <>
+                  <VoteButtons t={t} own={props.own} onVote={(vote) => props.onVote(seg.UUID, vote)} />
+                  <IconButton
+                    icon="tags"
+                    title={p.changeCategory}
+                    onClick={() => setPicking((open) => !open)}
+                  />
+                </>
+              )}
             </>
           )}
           {seg && note.kind === 'unskipped' && (

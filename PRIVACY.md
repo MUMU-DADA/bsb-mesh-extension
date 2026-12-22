@@ -3,7 +3,7 @@
 - **Live Web Page**: https://mumu-dada.github.io/bsb-mesh-extension/privacy.html
 - **Source Code**: https://github.com/MUMU-DADA/bsb-mesh-extension
 - **Contact**: dev@mumudada.xyz
-- **Last updated**: 2026-12-21
+- **Last updated**: 2026-12-22
 
 ---
 
@@ -59,7 +59,18 @@
 - Reset your settings (your identities are kept), or uninstall the extension, which removes everything it stored on your device.
 - Contributions you published stay part of the public record of the network.
 
-### 7. Contact
+### 7. The userscript
+
+bsb-mesh also comes as a userscript, for Safari with the script manager Userscripts. This policy holds for it too, with these differences:
+
+- It has no identity: it does not submit, vote or publish a name, and it asks for no numbers about you. What this policy says about contributions and identities does not concern it.
+- Its requests are made from the video page. A node can therefore see from which site they come (for example `https://www.bilibili.com`), but not the address of the page. No cookies are sent.
+- The mark on its requests says `userscript` and names the script manager (for example `userscripts`), besides the version, the browser family and the operating system.
+- Your settings, the local skip counters, the list of nodes and the announcements are kept by the script manager, under its own rules. Other scripts of the same manager may be able to read them; there is no key among them.
+- Its settings page is a page of this site (`settings.html`, served by GitHub Pages like this one). The page is empty and the script draws the settings into it: nothing you set there is sent to the site.
+- When you look for a newer version, the script manager asks this site for it.
+
+### 8. Contact
 
 - Questions about this policy: **dev@mumudada.xyz**, or an issue at https://github.com/MUMU-DADA/bsb-mesh-extension/issues. Changes to this policy are published on this page.
 
@@ -117,6 +128,17 @@
 - 重置设置（身份保留），或卸载扩展，卸载会清除它保存在您设备上的全部内容。
 - 已经发布的贡献会一直留在网络的公开记录里。
 
-### 7. 联系我们
+### 7. 油猴脚本版
+
+bsb-mesh 也有油猴脚本版，供 Safari 里的脚本管理器 Userscripts 使用。本政策同样适用于它，不同之处是：
+
+- 它没有身份：不投稿、不投票、不发布昵称，也不查询关于您的数字。本政策里关于投稿和身份的内容与它无关。
+- 它的请求从视频网页发出，所以节点能看到请求来自哪个网站（例如 `https://www.bilibili.com`），看不到您所在页面的网址。不发送 Cookie。
+- 请求里的标记写明是 `userscript`，并带上脚本管理器的名字（例如 `userscripts`），此外和扩展一样有版本、浏览器种类和操作系统。
+- 您的设置、本地的跳过计数、节点列表和公告由脚本管理器保存，遵循它自己的规则。同一个脚本管理器里的其他脚本可能读得到它们；其中没有任何密钥。
+- 它的设置页是本站的一个网页（`settings.html`，和本页一样由 GitHub Pages 提供）。网页本身是空的，设置由脚本画出来：您在那里做的设置不会发送给本站。
+- 您检查新版本时，脚本管理器会向本站查询。
+
+### 8. 联系我们
 
 - 关于本政策的问题：**dev@mumudada.xyz**，或在 https://github.com/MUMU-DADA/bsb-mesh-extension/issues 提交 Issue。本政策的变更会发布在本页。
