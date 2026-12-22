@@ -1,6 +1,6 @@
 {
   "name": "bsb-mesh-extension",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "private": true,
   "description": "Decentralized multi-site browser extension for bsb-mesh (Bilibili, YouTube, and extensible site adapters).",
   "license": "BSD-3-Clause",
