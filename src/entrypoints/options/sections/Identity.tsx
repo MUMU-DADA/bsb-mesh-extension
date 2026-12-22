@@ -4,7 +4,8 @@
  *
  * Nothing here throws a key away by a slip of the hand. A new or imported identity joins the list
  * and the earlier ones stay; only "remove" lets a key go, and it asks first, offering to save the
- * key as a file. Retiring an identity for the whole network asks too, and keeps the key.
+ * key as a file. Retiring an identity in the network in use asks too, and keeps the key; in the
+ * other networks the identity goes on as before.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { AvatarBody } from '../../../core/avatar';
@@ -31,52 +32,11 @@ import type {
   ImportIdentityResponse,
   NativeIdentityResponse,
 } from '../../../messaging/protocol';
-import { AvatarImage } from '../../../ui/AvatarImage';
 import { ConfirmDialog, Dialog } from '../../../ui/Dialog';
+import { Face } from '../../../ui/Face';
 import { Icon } from '../../../ui/kit';
 import { AvatarEditor } from './AvatarEditor';
 import { downloadBlob, downloadText, Group, Row, type SectionProps } from './shared';
-
-/**
- * A small picture worked out from the user ID, so that an identity has a face: five by five
- * squares, mirrored, in a colour of its own. The same ID always gives the same picture.
- */
-function Identicon({ keyId, size = 44 }: { keyId: string; size?: number }) {
-  const bytes = (keyId.match(/[0-9a-f]{2}/gi) ?? []).map((h) => parseInt(h, 16));
-  const hue = bytes.length >= 2 ? ((bytes[0]! << 8) | bytes[1]!) % 360 : 210;
-  const cells: { x: number; y: number }[] = [];
-  for (let y = 0; y < 5; y += 1) {
-    for (let x = 0; x < 3; x += 1) {
-      if ((bytes[2 + y * 3 + x] ?? 0) % 2 === 0) continue;
-      cells.push({ x, y });
-      if (x < 2) cells.push({ x: 4 - x, y });
-    }
-  }
-  return (
-    <svg class="identicon" width={size} height={size} viewBox="0 0 7 7" aria-hidden="true">
-      <rect width="7" height="7" rx="1.6" fill={`hsl(${hue} 60% 50% / 0.16)`} />
-      {cells.map((c) => (
-        <rect
-          key={`${c.x}-${c.y}`}
-          x={c.x + 1}
-          y={c.y + 1}
-          width="1.02"
-          height="1.02"
-          fill={`hsl(${hue} 55% 48%)`}
-        />
-      ))}
-    </svg>
-  );
-}
-
-/** The face of an identity: its picture if it has one, else the pattern of its ID. */
-function Face(props: { keyId: string; avatar: AvatarBody | null; size: number; label?: string }) {
-  return props.avatar ? (
-    <AvatarImage avatar={props.avatar} size={props.size} label={props.label} />
-  ) : (
-    <Identicon keyId={props.keyId} size={props.size} />
-  );
-}
 
 type Question =
   | null
@@ -86,9 +46,15 @@ type Question =
 
 export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
   const i = t.options.identity;
-  /** How the sentences about retiring name a network: only the one in use hears of it. */
+  /** How the sentences about retiring name a network: it is a matter of one network. */
   const netLabel = (profile: NetworkProfile) =>
     isMainNetwork(profile.networkId) ? i.off.mainNet : i.off.named(profile.name);
+  const thisNet = netLabel(settings.activeNetwork);
+  /** The names of the other networks an identity was retired in (those the user still has). */
+  const retiredElsewhere = (entry: IdentityEntry) =>
+    settings.savedNetworks
+      .filter((other) => entry.retiredElsewhere.includes(other.profile.networkId))
+      .map((other) => netLabel(other.profile));
   const otherNetworks = settings.savedNetworks.filter(
     (entry) => entry.profile.networkId !== settings.activeNetwork.networkId,
   );
@@ -253,9 +219,14 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
           return;
         }
         files.push({ name: keyFileName(entry.keyId), bytes: encoder.encode(keyFileText(seed)) });
-        const state = entry.active ? b.inUse : entry.deactivated ? b.retired : '';
+        const retired = [...(entry.deactivated ? [thisNet] : []), ...retiredElsewhere(entry)];
+        const about = [
+          entry.displayName,
+          entry.active ? b.inUse : '',
+          retired.length > 0 ? i.list.retiredElsewhere(retired) : '',
+        ];
         lines.push(
-          `${keyFileName(entry.keyId)}  ${entry.displayName}${state ? ` · ${state}` : ''}  ${entry.keyId}`,
+          `${keyFileName(entry.keyId)}  ${about.filter(Boolean).join(' · ')}  ${entry.keyId}`,
         );
       }
       const now = new Date();
@@ -339,7 +310,7 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
       if (res.switched) {
         await changed(i.importDone);
       } else {
-        notify(i.list.importRetired, false);
+        notify(i.list.importRetired(thisNet), false);
         await load();
       }
     });
@@ -398,7 +369,7 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
       }
     });
 
-  /** Retires the identity in use for the whole network; another one is put in use afterwards. */
+  /** Retires the identity in use in this network; another one is put in use afterwards. */
   const retire = () =>
     act(async () => {
       const res = (await ask({
@@ -422,7 +393,7 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
   const info = identity?.info;
   const avatar = identity ? (identity.avatar ?? null) : (listed?.avatar ?? null);
   const bioLeft = MAX_BIO_CHARS - [...tidyBio(bioDraft)].length;
-  /** Retired for the whole network (from elsewhere): nothing of it can be changed. */
+  /** The one in use was retired in this network: nothing of it can be changed here. */
   const isOff = (identity ?? listed)?.deactivated === true;
   const full = list ? entries.length >= list.max : false;
   /** The identities that could take over when the one in use is retired. */
@@ -493,7 +464,7 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
       )}
       {asking?.kind === 'retire' && (
         <Dialog
-          title={i.off.title}
+          title={i.off.title(thisNet)}
           closeLabel={t.common.cancel}
           danger
           busy={busy}
@@ -515,22 +486,27 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
             </>
           }
         >
-          <p>{i.off.what(netLabel(settings.activeNetwork))}</p>
+          <p>{i.off.what(thisNet)}</p>
           <ul class="dialog-list">
             {i.off.effects.map((effect) => (
               <li key={effect}>{effect}</li>
             ))}
           </ul>
           {otherNetworks.length > 0 && (
-            <p class="note warn" data-elsewhere>
-              <Icon name="warn" />
-              <span>{i.off.elsewhere(otherNetworks.map((entry) => netLabel(entry.profile)))}</span>
+            <p class="note" data-elsewhere>
+              <Icon name="info" />
+              <span>
+                {i.off.elsewhere(
+                  thisNet,
+                  otherNetworks.map((entry) => netLabel(entry.profile)),
+                )}
+              </span>
             </p>
           )}
           <p class="dialog-warn">
             <Icon name="warn" />
             <span>
-              {i.off.noWayBack} {i.off.keeps}
+              {i.off.noWayBack(thisNet)} {i.off.keeps}
             </span>
           </p>
           <fieldset class="dialog-choice" disabled={busy}>
@@ -626,7 +602,7 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
           {isOff && (
             <p class="profile-warn bad" role="alert">
               <Icon name="warn" />
-              {i.off.isOff}
+              {i.off.isOff(thisNet)}
             </p>
           )}
           {(identity?.hiddenBy?.length ?? 0) > 0 && (
@@ -753,6 +729,11 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
                   <strong>{entry.displayName}</strong>
                   {entry.active && <span class="tag accent">{i.list.current}</span>}
                   {entry.deactivated && <span class="tag bad">{i.list.retired}</span>}
+                  {retiredElsewhere(entry).length > 0 && (
+                    <span class="tag" data-elsewhere>
+                      {i.list.retiredElsewhere(retiredElsewhere(entry))}
+                    </span>
+                  )}
                 </div>
                 <span class="mono faint">{entry.keyId.slice(0, 16)}…</span>
               </div>
@@ -899,8 +880,8 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
       {!isOff && (
         <Group>
           <Row
-            label={i.off.row}
-            hint={i.off.rowHint(netLabel(settings.activeNetwork), otherNetworks.length)}
+            label={i.off.row(thisNet)}
+            hint={i.off.rowHint(thisNet, otherNetworks.length)}
           >
             <button
               type="button"

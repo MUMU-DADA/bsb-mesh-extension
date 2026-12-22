@@ -37,7 +37,7 @@ export const ZH_CN: MessageCatalog = {
     noSegments: '还没有人标记这个视频',
     noSegmentsHint: '看到广告了？你可以来标第一个。',
     noVideoTitle: '这里没有视频',
-    noVideoHint: '打开 B 站或 YouTube 的视频，这里会显示它的片段。',
+    noVideoHint: '打开 B 站或 YouTube 视频，这里会显示片段。',
     siteOff: (site) => `已在${site}关闭`,
     openPanel: '片段列表',
     mark: '标记片段',
@@ -46,13 +46,35 @@ export const ZH_CN: MessageCatalog = {
     keepCreator: '不跳过这位 UP 主',
     keepCreatorLong: '不自动跳过这位 UP 主的视频',
     statSkips: '已跳过片段',
-    statSaved: '累计节省',
+    statSaved: '为你节省',
     netReady: (n) => `网络正常 · ${n} 个节点`,
     netDown: '暂时连不上节点',
     netNone: '还没有可用的节点',
     networkIs: (name) => `当前网络：${name}`,
     netNeedsAccess: '节点需要你的授权',
     settings: '设置',
+    work: {
+      title: '我的贡献',
+      segments: '提交片段',
+      skips: '被跳过',
+      saved: '为大家节省',
+      units: { minutes: () => '分钟', hours: () => '小时', days: () => '天', years: () => '年' },
+      updated: (minutes) =>
+        minutes < 1
+          ? '刚刚更新'
+          : minutes < 60
+            ? `${minutes} 分钟前更新`
+            : minutes < 1440
+              ? `${Math.floor(minutes / 60)} 小时前更新`
+              : `${Math.floor(minutes / 1440)} 天前更新`,
+      asking: '正在更新…',
+      failed: (known) => (known ? '没连上节点，数字未更新' : '没连上节点，稍后再试'),
+      refresh: '更新数字',
+      none: '标注片段后，这里会显示为大家省下的时间。',
+      retired: (net) => `在${net}已停用`,
+      lineSaved: (time) => `为大家节省 ${time}`,
+      lineSegments: (n) => `已提交 ${n} 个片段`,
+    },
   },
   options: {
     title: 'bsb-mesh 设置',
@@ -228,7 +250,6 @@ export const ZH_CN: MessageCatalog = {
           '每个 .key 文件是一个身份的密钥。在扩展的“设置 → 身份 → 导入密钥文件”里，可以导入其中一个 .key 文件，也可以直接选这个 .zip 文件，一次全部导回。',
         warning: '拿到这些密钥的人可以冒用这些身份，不要发给别人。',
         inUse: '正在使用',
-        retired: '已停用',
         nothing: '这个文件里没有找到密钥。',
         imported: (added, there, left) =>
           [
@@ -253,7 +274,8 @@ export const ZH_CN: MessageCatalog = {
         newBtn: '新建身份',
         newDone: '已新建身份并切换过去，原来的身份还在列表里',
         full: '列表已满，先移除一个不用的身份',
-        importRetired: '这把密钥的身份已经停用：已加入列表，但不能使用',
+        retiredElsewhere: (names) => `在${names.join('、')}已停用`,
+        importRetired: (net) => `这把密钥的身份在${net}已经停用：已加入列表，但在这里不能使用`,
       },
       remove: {
         title: '移除这个身份',
@@ -263,29 +285,30 @@ export const ZH_CN: MessageCatalog = {
         withoutBackup: '不备份，直接移除',
       },
       off: {
-        row: '停用当前身份',
+        row: (net) => `在${net}停用当前身份`,
         rowHint: (net, others) =>
-          `向${net}声明这把密钥不再使用。和切换、移除不同：停用之后，这个浏览器在任何网络里都不会再用这个身份。` +
-          (others > 0 ? `你接入的其他 ${others} 个网络不会收到这条声明。` : ''),
+          `向${net}声明这把密钥不再使用，停用后不能恢复。` +
+          (others > 0 ? `只对${net}有效：在你接入的其他 ${others} 个网络里，这个身份照常可以用。` : ''),
         button: '停用…',
-        title: '停用这个身份',
-        what: (net) => `停用会向${net}发布一条用你的密钥签名的声明。之后，在这个网络里：`,
+        title: (net) => `在${net}停用这个身份`,
+        what: (net) => `停用会向${net}发布一条用你的密钥签名的声明。之后，在${net}里：`,
         effects: [
           '你的昵称、个性签名和头像不再显示，你也不再出现在排行榜上；',
           '所有节点都不再接受这个身份的新投稿和新投票；',
           '你已经提交的片段会保留，照常为大家跳过。',
         ],
-        elsewhere: (names) =>
-          `你接入的其他网络（${names.join('、')}）不会收到这条声明，在那些网络里这个身份照常有效。不过在这个浏览器里，它在所有网络都不能再用。`,
-        noWayBack: '扩展里没有恢复的办法：停用之后，这个身份不能再切换回来。',
-        keeps: '它会留在身份列表里（标为“已停用”），密钥仍然可以下载。',
+        elsewhere: (net, names) =>
+          `停用只对${net}有效。在你接入的其他网络（${names.join('、')}）里，这个身份照常可以用。在那里也不想再用的话，切换到那个网络，再停用一次。`,
+        noWayBack: (net) => `扩展里没有恢复的办法：停用之后，在${net}里不能再切换回这个身份。`,
+        keeps: '它会留在身份列表里，密钥仍然可以下载。',
         then: '停用之后使用',
         thenNew: '新建一个身份',
         agree: '我明白停用后不能恢复',
         go: '停用这个身份',
         going: '正在停用…',
         done: '已停用，现在用的是另一个身份',
-        isOff: '这个身份已经停用：在这个浏览器里不能再投稿、投票，也不能修改昵称、签名和头像。请在下面的列表里切换到另一个身份，或者新建一个。',
+        isOff: (net) =>
+          `这个身份在${net}已经停用：不能再投稿、投票，也不能修改昵称、签名和头像。请在下面的列表里切换到另一个身份，或者新建一个。`,
         mainNet: '主网',
         named: (name) => `「${name}」`,
       },
@@ -400,10 +423,10 @@ export const ZH_CN: MessageCatalog = {
     bioBadCharacters: '个性签名里有不能用的字符（换行或看不见的字符）',
     badAvatar: '这幅头像的数据不对，请重新画',
     notTaken: '节点没有接受，请稍后再试',
-    identityOff: '这个身份已经停用，不能再投稿和投票。请在“设置 → 身份”里切换或新建一个身份。',
+    identityOff: '这个身份在当前网络已经停用，不能再投稿和投票。请在“设置 → 身份”里切换或新建一个身份。',
     notSwitchedOff: '节点没有把这个身份标为停用，密钥没有动。请稍后再试。',
     listFull: '身份列表已经满了（最多 12 个），请先移除一个不用的。',
-    identityRetired: '这个身份已经停用，不能切换过去。',
+    identityRetired: '这个身份在当前网络已经停用，不能切换过去。',
     cannotRemoveActive: '正在使用的身份不能移除，请先切换到另一个。',
     networkChanged: '这个地址现在属于另一个网络了，请重新查看。',
     networkListFull: '网络列表已经满了（最多 12 个），请先移除一个不用的。',

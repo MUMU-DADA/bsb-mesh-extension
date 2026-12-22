@@ -4,8 +4,9 @@
  * a list and the old ones stay: the user switches between them, downloads any key, and only
  * removing an entry lets a key go.
  *
- * An identity that was retired for the whole network stays in the list too (greyed in the page):
- * it cannot be switched to, but its key is kept, should a way to bring it back ever be wanted.
+ * An identity can be retired, always in one network: it cannot be put in use while that network is
+ * the one in use, and in every other network it goes on as before. It stays in the list with its
+ * key either way.
  *
  * Plain functions over plain data; where the list is kept is `identity-store.ts`'s business.
  */
@@ -69,9 +70,14 @@ export function findIdentity(ring: Keyring, keyId: string): KeptIdentity | null 
   return ring.identities.find((entry) => entry.keyId === keyId) ?? null;
 }
 
-/** Those that can be used: not retired for the whole network. */
-export function usableIdentities(ring: Keyring): KeptIdentity[] {
-  return ring.identities.filter((entry) => !entry.deactivated);
+/** Whether an identity was retired in this network. */
+export function isRetiredIn(identity: Pick<StoredIdentity, 'retiredIn'>, networkId: string): boolean {
+  return identity.retiredIn.includes(networkId);
+}
+
+/** Those that can be used in this network: not retired there. */
+export function usableIdentities(ring: Keyring, networkId: string): KeptIdentity[] {
+  return ring.identities.filter((entry) => !isRetiredIn(entry, networkId));
 }
 
 export function isFull(ring: Keyring): boolean {
@@ -79,14 +85,15 @@ export function isFull(ring: Keyring): boolean {
 }
 
 /**
- * Adds an identity (or brings the entry of the same key up to date) and, unless it is retired,
- * makes it the one in use. `null`: the list is full.
+ * Adds an identity (or brings the entry of the same key up to date) and, unless it is retired in
+ * the network in use, makes it the one in use. `null`: the list is full.
  */
 export function addIdentity(
   ring: Keyring,
   identity: StoredIdentity,
   keyId: string,
   now: number,
+  networkId: string,
 ): Keyring | null {
   const known = findIdentity(ring, keyId);
   if (!known && isFull(ring)) return null;
@@ -95,12 +102,12 @@ export function addIdentity(
     ...identity,
     keyId,
     addedAt: known?.addedAt || now,
-    lastUsedAt: identity.deactivated ? (known?.lastUsedAt ?? 0) : now,
+    lastUsedAt: isRetiredIn(identity, networkId) ? (known?.lastUsedAt ?? 0) : now,
   };
   const identities = known
     ? ring.identities.map((other) => (other.keyId === keyId ? entry : other))
     : [...ring.identities, entry];
-  return { activeId: entry.deactivated ? ring.activeId : keyId, identities };
+  return { activeId: isRetiredIn(entry, networkId) ? ring.activeId : keyId, identities };
 }
 
 /** Changes what is kept about one identity (its name, picture, …); the key itself never changes. */
@@ -117,10 +124,18 @@ export function updateIdentity(
   };
 }
 
-/** Makes another identity of the list the one in use. `null`: not in the list, or retired. */
-export function switchIdentity(ring: Keyring, keyId: string, now: number): Keyring | null {
+/**
+ * Makes another identity of the list the one in use. `null`: not in the list, or retired in the
+ * network in use.
+ */
+export function switchIdentity(
+  ring: Keyring,
+  keyId: string,
+  now: number,
+  networkId: string,
+): Keyring | null {
   const target = findIdentity(ring, keyId);
-  if (!target || target.deactivated) return null;
+  if (!target || isRetiredIn(target, networkId)) return null;
   return {
     activeId: keyId,
     identities: ring.identities.map((entry) =>
@@ -139,29 +154,41 @@ export function removeIdentity(ring: Keyring, keyId: string): Keyring | null {
 }
 
 /**
- * Whether an identity counts as retired once a node was asked about it. Retired here stays
- * retired: a node that has not heard of the retiring yet (and still answers "in use") must not
- * bring it back, or the identity would be unlocked for as long as that node is behind. Removing
- * the identity and importing its key again asks the network afresh.
+ * The networks an identity counts as retired in once a node of `networkId` was asked about it.
+ * Retired stays retired: a node that has not heard of the retiring yet (and still answers "in use")
+ * must not bring it back, or the identity would be unlocked for as long as that node is behind.
+ * Removing the identity and importing its key again asks the network afresh.
  */
-export function retiredAfter(known: boolean, nodeSays: boolean | undefined): boolean {
-  return known || nodeSays === true;
+export function retiredAfter(
+  known: string[],
+  networkId: string,
+  nodeSays: boolean | undefined,
+): string[] {
+  return nodeSays === true && !known.includes(networkId) ? [...known, networkId] : known;
 }
 
-/** Marks an identity as retired for the whole network. It stays in the list, key and all. */
-export function markRetired(ring: Keyring, keyId: string): Keyring {
+/**
+ * Marks an identity as retired in this network, the one in use. It stays in the list, key and all,
+ * but another one has to be put in use.
+ */
+export function markRetired(ring: Keyring, keyId: string, networkId: string): Keyring {
   return {
     activeId: ring.activeId === keyId ? null : ring.activeId,
     identities: ring.identities.map((entry) =>
-      entry.keyId === keyId ? { ...entry, deactivated: true } : entry,
+      entry.keyId === keyId
+        ? { ...entry, retiredIn: retiredAfter(entry.retiredIn, networkId, true) }
+        : entry,
     ),
   };
 }
 
-/** The list for the page: the one in use first, then by last use; the retired ones at the end. */
-export function sortedForDisplay(ring: Keyring): KeptIdentity[] {
+/**
+ * The list for the page: the one in use first, then by last use; those retired in the network in
+ * use at the end.
+ */
+export function sortedForDisplay(ring: Keyring, networkId: string): KeptIdentity[] {
   const rank = (entry: KeptIdentity) =>
-    entry.keyId === ring.activeId ? 0 : entry.deactivated ? 2 : 1;
+    entry.keyId === ring.activeId ? 0 : isRetiredIn(entry, networkId) ? 2 : 1;
   return [...ring.identities].sort(
     (a, b) => rank(a) - rank(b) || b.lastUsedAt - a.lastUsedAt || a.addedAt - b.addedAt,
   );

@@ -267,6 +267,227 @@ body {
   color: var(--ink2);
 }
 
+/* No video here: one line about it, and the room goes to what the user did for others. */
+
+.no-video {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 2px 4px;
+}
+
+.no-video .ico {
+  flex: none;
+  color: var(--ink3);
+}
+
+.no-video h2 {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.no-video p {
+  color: var(--ink2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.work {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 13px 13px 14px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+
+/* With figures: the one dark thing in the popup, near-black like the text of the light look. */
+.work.stage {
+  --ink: #f1f2f4;
+  --ink2: #b6bcc3;
+  --ink3: #949ba3;
+  gap: 15px;
+  padding-bottom: 15px;
+  border-color: transparent;
+  border-radius: 18px;
+  background: radial-gradient(130% 120% at 8% -12%, #2d3237 0%, #191c1f 48%, #0f1113 100%) border-box;
+  box-shadow: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .work.stage {
+    border-color: var(--line);
+  }
+}
+
+.work-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.work-who {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-who > :first-child {
+  flex: none;
+}
+
+.work-who > span {
+  min-width: 0;
+}
+
+.work-who strong,
+.work-who small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-who strong {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.work-who small {
+  color: var(--ink3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* The network's name gives way before what is said about the figures. */
+.work-who small {
+  display: flex;
+  white-space: pre;
+}
+
+.work-who small:empty {
+  display: none;
+}
+
+.work-who small span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.work-who small.warn {
+  color: var(--warn-ink);
+}
+
+.stage .work-who small.warn {
+  color: #fbc94e;
+}
+
+.work-who:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.work-again {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink2);
+  cursor: pointer;
+}
+
+.work-again:hover:not(:disabled) {
+  background: var(--track);
+  color: var(--ink);
+}
+
+.stage .work-again:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.work-figures {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.work-saved > span {
+  color: var(--ink2);
+  font-size: 12.5px;
+}
+
+.work-saved strong {
+  display: block;
+  font-size: 38px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+  white-space: nowrap;
+}
+
+.work-saved strong small {
+  margin-left: 5px;
+  color: var(--ink2);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.work-figures dl {
+  flex: none;
+  min-width: 118px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.work-figures dl div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.work-figures dl div:last-child {
+  padding-bottom: 0;
+}
+
+.work-figures dt {
+  color: var(--ink2);
+}
+
+.work-figures dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.work-none {
+  color: var(--ink2);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
 /* ---- What it has done so far ---- */
 
 .stats {
@@ -307,6 +528,25 @@ body {
   gap: 6px;
 }
 
+/* Without a video the user stands in the card above, so the way to the settings joins the network. */
+.foot.one-row {
+  flex-direction: row;
+  gap: 10px;
+}
+
+.foot.one-row .foot-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.foot.one-row .btn {
+  flex: none;
+  padding: 0 12px;
+  border-color: var(--line);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+}
+
 .foot-row {
   display: flex;
   align-items: center;
@@ -331,7 +571,7 @@ body {
   flex: 1;
 }
 
-/* Another network than the main one is in use: its name. */
+/* For a user who has more than one network: which one this is. */
 .foot-row .net-name {
   flex: none;
   max-width: 45%;
@@ -379,9 +619,22 @@ body {
   color: var(--ink);
 }
 
-.who span {
+.who > :first-child {
+  flex: none;
+}
+
+.who-name {
+  min-width: 3em;
   overflow: hidden;
+  color: var(--ink);
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.who-work {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

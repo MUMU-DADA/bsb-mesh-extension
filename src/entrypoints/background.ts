@@ -61,13 +61,32 @@ import {
   tidyBio,
   type StatementBody,
 } from '../core/statements';
-import type { LocalStats, MeshNodeRecord, SegmentCategory, ServiceName } from '../core/types';
+import type {
+  LocalStats,
+  MeshNodeRecord,
+  SegmentCategory,
+  ServiceName,
+  UserInfoResponse,
+} from '../core/types';
+import {
+  CONTRIBUTION_FRESH_MS,
+  CONTRIBUTION_REPEAT_MS,
+  contributionOf,
+  hasContributed,
+  isOlderThan,
+  keepContributions,
+  readContributions,
+  withContribution,
+  withOldContribution,
+  type ContributionRecord,
+} from '../core/contribution';
 import {
   activeIdentity,
   addIdentity,
   emptyKeyring,
   findIdentity,
   isFull,
+  isRetiredIn,
   markRetired,
   MAX_IDENTITIES,
   removeIdentity,
@@ -116,6 +135,7 @@ import type {
   IdentityListResponse,
   ImportIdentityResponse,
   ConsensusResponse,
+  ContributionResponse,
   ExtensionRequest,
   FetchSegmentsResponse,
   LockReasonsResponse,
@@ -306,6 +326,7 @@ async function readOrMigrateKeyring(): Promise<Keyring> {
     { ...legacy, masterSeedHex: seed },
     deriveNativeKeypair(seed).keyId,
     Date.now(),
+    await networkInUse(),
   );
   if (!list) {
     return emptyKeyring();
@@ -364,11 +385,17 @@ function patchIdentity(
   });
 }
 
+/** The network in use: an identity can be retired in one network and in use in another. */
+async function networkInUse(): Promise<string> {
+  return (await loadSettings()).activeNetwork.networkId;
+}
+
 /** A brand-new identity, added to the list and put in use. `null`: the list is full. */
 function withNewIdentity(list: Keyring): Keyring | null {
   const seed = generateMasterSeedHex();
   const kp = deriveNativeKeypair(seed);
-  const next = addIdentity(list, freshIdentity(seed), kp.keyId, Date.now());
+  // (Retired nowhere, so whichever network is in use, this one can be.)
+  const next = addIdentity(list, freshIdentity(seed), kp.keyId, Date.now(), '');
   if (next) {
     cachedKeypair = kp;
   }
@@ -396,15 +423,18 @@ async function markAccess(nodes: MeshNodeRecord[]): Promise<MeshNodeRecord[]> {
 async function ensureIdentity(): Promise<{ identity: KeptIdentity; kp: NativeHybridKeypair }> {
   let identity = activeIdentity(await loadKeyring());
   if (!identity) {
+    const networkId = await networkInUse();
     identity = await changeKeyring((list): [Keyring | null, KeptIdentity | null] => {
       const inUse = activeIdentity(list);
       if (inUse) {
         // Somebody else was faster.
         return [null, inUse];
       }
-      const fallback = usableIdentities(list).sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
+      const fallback = usableIdentities(list, networkId).sort(
+        (a, b) => b.lastUsedAt - a.lastUsedAt,
+      )[0];
       const next = fallback
-        ? switchIdentity(list, fallback.keyId, Date.now())
+        ? switchIdentity(list, fallback.keyId, Date.now(), networkId)
         : withNewIdentity(list);
       return [next, next ? activeIdentity(next) : null];
     });
@@ -1159,7 +1189,8 @@ async function handleSubmitSegments(
     };
   }
   const { identity, kp } = await ensureIdentity();
-  if (identity.deactivated) {
+  const settings = await loadSettings();
+  if (isRetiredIn(identity, settings.activeNetwork.networkId)) {
     return {
       ok: false,
       eventIds: [],
@@ -1169,7 +1200,6 @@ async function handleSubmitSegments(
     };
   }
 
-  const settings = await loadSettings();
   const targets = await writeTargets(settings, msg.service);
 
   if (targets.length === 0) {
@@ -1229,6 +1259,10 @@ async function handleSubmitSegments(
       if (result.accepted > 0 || result.duplicates > 0) {
         invalidateVideoCache(msg.service, msg.videoId);
         void bringProfileUpToDate(kp, candidate);
+        // (What the popup shows of this identity's work is out of date from now on.)
+        void changeContributions((record) =>
+          withOldContribution(record, settings.activeNetwork.networkId, kp.keyId),
+        ).catch(() => undefined);
         return {
           ok: true,
           nodeUrl: candidate.url,
@@ -1254,10 +1288,10 @@ async function handleVoteSegment(
   msg: Extract<ExtensionRequest, { type: 'VOTE_SEGMENT' }>,
 ): Promise<VoteSegmentResponse> {
   const { identity, kp } = await ensureIdentity();
-  if (identity.deactivated) {
+  const settings = await loadSettings();
+  if (isRetiredIn(identity, settings.activeNetwork.networkId)) {
     return { ok: false, error: (await texts()).errors.identityOff };
   }
-  const settings = await loadSettings();
   const targets = await writeTargets(settings, msg.service);
 
   if (targets.length === 0) {
@@ -1418,6 +1452,98 @@ function markGiven(networkId: string, keyId: string, revs: Partial<GivenRevs>): 
   );
 }
 
+/*
+ * What each network last said an identity has done for others (`core/contribution.ts`). Read and
+ * changed one after another, like the records above.
+ */
+let contributionTurns: Promise<unknown> = Promise.resolve();
+function changeContributions(
+  change: (record: ContributionRecord) => ContributionRecord,
+): Promise<ContributionRecord> {
+  const run = contributionTurns.then(async () => {
+    const stored = await browser.storage.local.get(STORAGE_KEYS.CONTRIBUTIONS);
+    const before = readContributions(stored[STORAGE_KEYS.CONTRIBUTIONS]);
+    const next = change(before);
+    if (next !== before) {
+      await browser.storage.local.set({ [STORAGE_KEYS.CONTRIBUTIONS]: next });
+    }
+    return next;
+  });
+  contributionTurns = run.catch(() => undefined);
+  return run;
+}
+
+/** Keeps what a node just said about an identity, whoever asked and why. */
+function rememberContribution(
+  networkId: string,
+  keyId: string,
+  info: UserInfoResponse,
+): Promise<unknown> {
+  return changeContributions((record) =>
+    withContribution(record, networkId, keyId, contributionOf(info, Date.now())),
+  ).catch(() => undefined);
+}
+
+/** Drops the figures of networks and identities that are no longer in their lists. */
+async function forgetOldContributions(): Promise<void> {
+  const [settings, list] = await Promise.all([loadSettings(), loadKeyring()]);
+  await changeContributions((record) =>
+    keepContributions(
+      record,
+      [
+        settings.activeNetwork.networkId,
+        ...settings.savedNetworks.map((entry) => entry.profile.networkId),
+      ],
+      list.identities.map((entry) => entry.keyId),
+    ),
+  ).catch(() => undefined);
+}
+
+/** When a node was last asked for the figures of an identity (in this run of the worker). */
+const contributionAsked = new Map<string, number>();
+
+/**
+ * The figures for the popup. What is known is answered at once and without asking anybody. With
+ * `ask` a node is asked first: `auto` (the popup was opened) only for an identity that has
+ * contributed in this network, and only when what is known is old; `now` (the user pressed the
+ * button) always, though not twice in a moment.
+ */
+async function contributionForPopup(ask?: 'auto' | 'now'): Promise<ContributionResponse> {
+  const [settings, { identity, kp }] = await Promise.all([loadSettings(), ensureIdentity()]);
+  const networkId = settings.activeNetwork.networkId;
+  const look = async (): Promise<ContributionResponse> => {
+    const known = (await changeContributions((record) => record))[networkId]?.[kp.keyId];
+    const given = (await loadProfileSync())[networkId]?.[kp.keyId];
+    const contributed = hasContributed(given, known);
+    const retired = isRetiredIn(findIdentity(await loadKeyring(), kp.keyId) ?? identity, networkId);
+    return {
+      ok: true,
+      keyId: kp.keyId,
+      contributed,
+      figures: known ?? null,
+      // (Switched off, the extension asks nothing by itself.)
+      due:
+        settings.enabled &&
+        contributed &&
+        isOlderThan(known, CONTRIBUTION_FRESH_MS, Date.now()),
+      retired,
+    };
+  };
+  const before = await look();
+  if (!ask || (ask === 'auto' && !before.due)) {
+    return before;
+  }
+  const asked = `${networkId}:${kp.keyId}`;
+  const since = Date.now() - (contributionAsked.get(asked) ?? 0);
+  if (since >= 0 && since < CONTRIBUTION_REPEAT_MS) {
+    return before;
+  }
+  contributionAsked.set(asked, Date.now());
+  // (The same question the identity page asks; the answer is kept there.)
+  const answer = await nativeIdentity(undefined);
+  return { ...(await look()), ok: answer.ok && Boolean(answer.info) };
+}
+
 const profileSyncInFlight = new Set<string>();
 
 /**
@@ -1509,7 +1635,7 @@ async function bringProfileUpToDate(
       if (named) await markGiven(networkId, kp.keyId, { name: named.displayProfileRev });
     }
     const identity = findIdentity(await loadKeyring(), kp.keyId);
-    if (!identity || identity.deactivated) {
+    if (!identity || isRetiredIn(identity, networkId)) {
       return;
     }
     const given = (await loadProfileSync())[networkId]?.[kp.keyId];
@@ -1539,7 +1665,7 @@ async function handleSetDisplayName(
 ): Promise<BasicActionResponse> {
   const settings = await loadSettings();
   const { identity, kp } = await ensureIdentity();
-  if (identity.deactivated) {
+  if (isRetiredIn(identity, settings.activeNetwork.networkId)) {
     return { ok: false, error: (await texts()).errors.identityOff };
   }
   const targets = await writeTargets(settings, service ?? 'Bilibili');
@@ -1619,7 +1745,7 @@ async function handleSetStatement(
 
   const settings = await loadSettings();
   const { identity, kp } = await ensureIdentity();
-  if (identity.deactivated) {
+  if (isRetiredIn(identity, settings.activeNetwork.networkId)) {
     return { ok: false, error: t.errors.identityOff };
   }
   const targets = await writeTargets(settings, 'Bilibili');
@@ -1675,24 +1801,26 @@ async function handleSetStatement(
 }
 
 /**
- * Retires the identity in use for the whole network in use (a signed `account` statement, bound to
- * that network: other networks the user joined are not told), then puts another one in use: the one of the list the user chose, or a new one. Only once a node has taken
- * the statement AND shows the key as switched off is the identity marked as retired here; it stays
- * in the list with its key, but cannot be put in use again.
+ * Retires the identity in use in the network in use: a signed `account` statement, which holds in
+ * that network only. In the other networks the user joined the identity goes on as before, in this
+ * browser too. Then another one is put in use: the one of the list the user chose, or a new one.
+ * Only once a node has taken the statement AND shows the key as switched off is the identity marked
+ * as retired there; it stays in the list with its key.
  */
 async function handleDeactivateIdentity(nextKeyId?: string): Promise<BasicActionResponse> {
   const t = await texts();
   const settings = await loadSettings();
+  const networkId = settings.activeNetwork.networkId;
   const { identity, kp } = await ensureIdentity();
   const before = await loadKeyring();
   if (nextKeyId) {
     const wanted = findIdentity(before, nextKeyId);
-    if (!wanted || wanted.deactivated || wanted.keyId === kp.keyId) {
+    if (!wanted || isRetiredIn(wanted, networkId) || wanted.keyId === kp.keyId) {
       return { ok: false, error: t.errors.identityRetired };
     }
   } else if (
     isFull(before) &&
-    !usableIdentities(before).some((entry) => entry.keyId !== kp.keyId)
+    !usableIdentities(before, networkId).some((entry) => entry.keyId !== kp.keyId)
   ) {
     // No room for a new identity and no other one to use: the user has to make room first.
     return { ok: false, error: t.errors.listFull };
@@ -1705,7 +1833,7 @@ async function handleDeactivateIdentity(nextKeyId?: string): Promise<BasicAction
   try {
     signed = await buildSignedStatementV1(
       kp,
-      settings.activeNetwork.networkId,
+      networkId,
       { kind: 'account', body: { deactivated: true } },
       nextProfileRev(identity.accountRev),
       Date.now(),
@@ -1730,9 +1858,9 @@ async function handleDeactivateIdentity(nextKeyId?: string): Promise<BasicAction
         lastError = t.errors.notSwitchedOff;
         continue;
       }
-      // It stays in the list, retired: its key is kept, but it cannot be put in use again here.
+      // It stays in the list with its key, but cannot be put in use again in this network.
       await changeKeyring((list): [Keyring | null, undefined] => {
-        const retired = markRetired(list, kp.keyId);
+        const retired = markRetired(list, kp.keyId, networkId);
         if (retired.activeId) {
           // Another identity was put in use in the meantime: that one stays.
           return [retired, undefined];
@@ -1740,11 +1868,13 @@ async function handleDeactivateIdentity(nextKeyId?: string): Promise<BasicAction
         const now = Date.now();
         // What to use from now on: the identity the user chose, else a new one. (If there is no
         // room for a new one: the most recently used one that can be.)
-        const spare = usableIdentities(retired).sort((a, b) => b.lastUsedAt - a.lastUsedAt)[0];
+        const spare = usableIdentities(retired, networkId).sort(
+          (a, b) => b.lastUsedAt - a.lastUsedAt,
+        )[0];
         const next =
-          (nextKeyId ? switchIdentity(retired, nextKeyId, now) : null) ??
+          (nextKeyId ? switchIdentity(retired, nextKeyId, now, networkId) : null) ??
           withNewIdentity(retired) ??
-          (spare ? switchIdentity(retired, spare.keyId, now) : null);
+          (spare ? switchIdentity(retired, spare.keyId, now, networkId) : null);
         return [next ?? retired, undefined];
       });
       return { ok: true };
@@ -1861,6 +1991,7 @@ async function meshStatus(pool: MeshPoolState): Promise<MeshStatusResponse> {
 
 async function nativeIdentity(service: ServiceName | undefined): Promise<NativeIdentityResponse> {
   const [settings, { identity, kp }] = await Promise.all([loadSettings(), ensureIdentity()]);
+  const networkId = settings.activeNetwork.networkId;
   const base = (
     remoteName: string | undefined,
   ): Omit<NativeIdentityResponse, 'ok' | 'info' | 'error'> => {
@@ -1876,7 +2007,7 @@ async function nativeIdentity(service: ServiceName | undefined): Promise<NativeI
       bio: identity.bio ?? '',
       avatar: identity.avatar,
       hiddenBy: [],
-      deactivated: identity.deactivated,
+      deactivated: isRetiredIn(identity, networkId),
     };
   };
   const pool = await loadPool(settings);
@@ -1889,10 +2020,13 @@ async function nativeIdentity(service: ServiceName | undefined): Promise<NativeI
     const hiddenBy = info.hiddenBy ?? [];
     // That a key was retired is the network's to say, and it is remembered: for when no node can
     // be asked, and against a node that is behind and still shows the key as in use.
-    const deactivated = retiredAfter(identity.deactivated, info.deactivated);
-    if (deactivated !== identity.deactivated) {
-      await patchIdentity(kp.keyId, () => ({ deactivated }));
+    const deactivated = info.deactivated === true || isRetiredIn(identity, networkId);
+    if (deactivated !== isRetiredIn(identity, networkId)) {
+      await patchIdentity(kp.keyId, (latest) => ({
+        retiredIn: retiredAfter(latest.retiredIn, networkId, true),
+      }));
     }
+    await rememberContribution(networkId, kp.keyId, info);
     // What the network shows wins over what this browser last sent, unless anchor nodes hide it
     // (then the node answers with nothing, and the user still wants to see their own).
     const shown =
@@ -2095,6 +2229,7 @@ export default defineBackground(() => {
           await changeProfileSync((state) =>
             keepNetworks(state, [next.activeNetwork.networkId]),
           ).catch(() => undefined);
+          await forgetOldContributions();
           return next;
         })();
 
@@ -2166,14 +2301,18 @@ export default defineBackground(() => {
       case 'GET_NATIVE_IDENTITY':
         return nativeIdentity(message.service);
 
+      case 'GET_CONTRIBUTION':
+        return contributionForPopup(message.ask);
+
       case 'LIST_IDENTITIES':
         return (async (): Promise<IdentityListResponse> => {
           // (If no identity can be put in use, the list is still shown: the way out is in it.)
           await ensureNativeKeypair().catch(() => undefined);
           const list = await loadKeyring();
+          const networkId = await networkInUse();
           return {
             max: MAX_IDENTITIES,
-            identities: sortedForDisplay(list).map((entry) => {
+            identities: sortedForDisplay(list, networkId).map((entry) => {
               const name = resolveEffectiveDisplayName(undefined, entry.keyId, entry.displayName);
               return {
                 keyId: entry.keyId,
@@ -2181,7 +2320,8 @@ export default defineBackground(() => {
                 isDefaultDisplayName: name.isDefault,
                 bio: entry.bio ?? '',
                 avatar: entry.avatar,
-                deactivated: entry.deactivated,
+                deactivated: isRetiredIn(entry, networkId),
+                retiredElsewhere: entry.retiredIn.filter((id) => id !== networkId),
                 active: entry.keyId === list.activeId,
                 addedAt: entry.addedAt,
                 lastUsedAt: entry.lastUsedAt,
@@ -2203,10 +2343,11 @@ export default defineBackground(() => {
             return { ok: false, error: t.errors.listFull };
           }
           const settings = await loadSettings();
+          const networkId = settings.activeNetwork.networkId;
           const pool = await loadPool(settings);
           const node = rank(pool, settings, 'Bilibili', 'read')[0];
           // What the network shows of this key comes along: its name, introduction and picture,
-          // and whether it was retired.
+          // whether it was retired there, and what it has done for others.
           const shown = node
             ? await fetchUserInfoByKeyId(node.url, kp.keyId, { timeoutMs: 4_000 }).catch(() => null)
             : null;
@@ -2228,13 +2369,14 @@ export default defineBackground(() => {
                       displayProfileRev: Math.max(base.displayProfileRev, shown.userName ? 1 : 0),
                       bio: shown.bio || base.bio,
                       avatar: isNoAvatar(shown.avatar) ? base.avatar : (shown.avatar ?? null),
-                      // An identity retired here stays retired (`retiredAfter`).
-                      deactivated: retiredAfter(base.deactivated, shown.deactivated),
+                      // An identity retired there stays retired (`retiredAfter`).
+                      retiredIn: retiredAfter(base.retiredIn, networkId, shown.deactivated),
                     }
                   : {}),
               },
               kp.keyId,
               Date.now(),
+              networkId,
             );
             if (next && keepInUse && list.activeId) {
               // (Nor was it used just now: the list keeps its order.)
@@ -2254,7 +2396,8 @@ export default defineBackground(() => {
             // What the identity has now came from the network in use, or the network had nothing.
             const imported = findIdentity(await loadKeyring(), kp.keyId);
             if (imported) {
-              await markGiven(settings.activeNetwork.networkId, kp.keyId, givenNow(imported));
+              await markGiven(networkId, kp.keyId, givenNow(imported));
+              await rememberContribution(networkId, kp.keyId, shown);
             }
           }
           return { ok: true, switched, alreadyThere: wasThere };
@@ -2272,8 +2415,9 @@ export default defineBackground(() => {
       case 'SWITCH_IDENTITY':
         return (async (): Promise<BasicActionResponse> => {
           const keyId = String(message.keyId);
+          const networkId = await networkInUse();
           const done = await changeKeyring((list): [Keyring | null, boolean] => {
-            const next = switchIdentity(list, keyId, Date.now());
+            const next = switchIdentity(list, keyId, Date.now(), networkId);
             return [next, next !== null];
           });
           return done ? { ok: true } : { ok: false, error: (await texts()).errors.identityRetired };
@@ -2286,6 +2430,7 @@ export default defineBackground(() => {
             const next = removeIdentity(list, keyId);
             return [next, next !== null];
           });
+          if (done) await forgetOldContributions();
           return done
             ? { ok: true }
             : { ok: false, error: (await texts()).errors.cannotRemoveActive };
@@ -2382,6 +2527,7 @@ export default defineBackground(() => {
               next.savedNetworks.map((entry) => entry.profile.networkId),
             ),
           ).catch(() => undefined);
+          await forgetOldContributions();
           return { ok: true };
         })();
 

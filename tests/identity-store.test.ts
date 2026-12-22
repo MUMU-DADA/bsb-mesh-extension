@@ -137,8 +137,9 @@ describe('the list of identities through a browser update', () => {
     a.activeId === b.activeId && a.identities.length === b.identities.length;
 
   it('survives Chrome 139 -> 140 with every identity and the one in use', async () => {
-    let list = addIdentity(emptyKeyring(), identity(SEED, 'mumu'), 'aa'.repeat(32), 1_000)!;
-    list = addIdentity(list, identity(OTHER_SEED, 'second'), 'bb'.repeat(32), 2_000)!;
+    const net = 'ee'.repeat(32);
+    let list = addIdentity(emptyKeyring(), identity(SEED, 'mumu'), 'aa'.repeat(32), 1_000, net)!;
+    list = addIdentity(list, identity(OTHER_SEED, 'second'), 'bb'.repeat(32), 2_000, net)!;
     const storage = listPlace();
     const db = listPlace();
     // Chrome 139 keeps the list in the database.

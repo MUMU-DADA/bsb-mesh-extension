@@ -3,7 +3,7 @@
 - **Live Web Page**: https://mumu-dada.github.io/bsb-mesh-extension/privacy.html
 - **Source Code**: https://github.com/MUMU-DADA/bsb-mesh-extension
 - **Contact**: dev@mumudada.xyz
-- **Last updated**: 2026-12-19
+- **Last updated**: 2026-12-21
 
 ---
 
@@ -18,7 +18,7 @@
 - **Reasons for locked categories (only when you open the panel).** If a video has categories that moderators locked and you open the extension's panel on it, the extension asks a node for the reasons. This one request contains the video ID itself.
 - **Skip counts (can be switched off in Options; in Firefox not sent until you agree).** When a segment is skipped, the extension sends the ID of that segment, so that the network can count the time saved. A segment belongs to one video, so the node receiving it can tell which video it was. Nothing else is attached: no key, no account, no cookie.
 - **Your contributions (only when you act).** When you submit a segment, vote, or set a display name, an introduction or a picture, the extension signs a record with your key and sends it to a node: your public key ID, the video ID, the times and category, your vote, name, introduction or picture, a signature and a proof of work. These records are public. Every node of the network copies them, and they cannot be erased afterwards; other users can vote a segment down so that it is no longer shown. The picture is a drawing of 32×32 pixels made in the extension; an image you turn into one never leaves your browser, only the finished drawing does. A newer name, introduction or picture replaces what is shown, and each can be emptied. Retiring an identity (Options → Identity) publishes one more record of this kind to the network in use, saying that the key is no longer in use; it is public like the others. Your identities are the same in every bsb-mesh network you use (see “Who receives it”): the first time an identity submits or votes in another network, its name, introduction and picture are published there too, and one changed while another network was in use follows at its next contribution there.
-- **Your own statistics.** When you open the identity page in Options, once after your first contribution, when you change your name, and when you import a key, the extension sends your public key ID to a node to read the public numbers, name, introduction and picture the network shows for it, and whether it was retired.
+- **Your own statistics.** When you open the identity page in Options, once after your first contribution, when you change your name, and when you import a key, the extension sends your public key ID to a node to read the public numbers, name, introduction and picture the network shows for it, and whether it was retired. If you have contributed, it also does so when you open its popup, which shows these numbers: only when the last answer is more than an hour old or you have submitted a segment since, or when you press the refresh button there. For somebody who only watches, opening the popup sends nothing of the kind.
 - **The list of nodes.** When the extension is installed, and after that at most every six hours while you are watching videos or looking at lists of videos on a supported site, it asks one node for the current list of node addresses. Right before a contribution, and when you check or compare the nodes in Options, it also asks the nodes it uses about themselves. The extension has no timer: when you are neither on a page of a supported site that plays or lists videos nor looking at its own pages, it sends nothing.
 - **Announcements of the network.** Together with the list of nodes, and when you open the extension's popup or Options while the last answer is older than half an hour, the extension asks one node for the announcements of the network's anchor nodes (maintenance, important notices). The request says nothing about you. Only nodes that the anchor nodes vouch for, or that you added yourself, are asked. Which announcements you closed is remembered on your device only.
 - **A mark of the extension.** Every request to a node says that it comes from this extension, in which version, where the copy came from (a store, the package from GitHub, or a test build), in which browser family and on which operating system (for example `bsb-mesh-extension 0.7.0, cws, chrome, windows`). Everybody with the same version from the same source on the same platform sends the same mark; it does not identify you or your installation. In Firefox it is only added if you agreed to technical data (see “In Firefox”).
@@ -36,7 +36,7 @@
 
 ### 3. What is stored on your device
 
-- In the browser's extension storage, on this device only and not synchronized: your settings, the channel whitelist, unsent drafts, the votes you cast (to show them to you), your local skip counters, the list of nodes, the networks you joined (with what you chose about their nodes, and which of your names, introductions and pictures each of them was given), the announcements last received and which of them you closed, and your identities (up to 12): for each one the name, introduction and picture you published and the 32-byte seed of its signing key (in Firefox, and in Chrome and Edge before version 140, the identities are kept in a database of the extension instead).
+- In the browser's extension storage, on this device only and not synchronized: your settings, the channel whitelist, unsent drafts, the votes you cast (to show them to you), your local skip counters, the list of nodes, the networks you joined (with what you chose about their nodes, which of your names, introductions and pictures each of them was given, and the public numbers each of them last showed for you), the announcements last received and which of them you closed, and your identities (up to 12): for each one the name, introduction and picture you published and the 32-byte seed of its signing key (in Firefox, and in Chrome and Edge before version 140, the identities are kept in a database of the extension instead).
 - The seeds are kept apart from the settings and are not included when you export them. Scripts the extension runs inside video pages cannot read them. A seed is never sent anywhere; it leaves your browser only if you download or copy it yourself. An identity you retired stays in the list with its seed until you remove it.
 
 ### 4. Permissions
@@ -55,7 +55,7 @@
 - Switch off **Report skips** in Options → Privacy. In Firefox, give or take back the consent for technical data there or in the add-on manager.
 - Decide which nodes are used in Options → Nodes: use only one node, add your own, or allow community nodes.
 - Keep several identities in Options → Identity: make a new one or import a key, switch between them, and download the key of any of them at any time. Removing an identity from the list discards its key from this browser; without a downloaded key it cannot be used again.
-- Retire an identity there: the statement goes to the network in use, whose nodes from then on take no new segments or votes from it and no longer show its name, introduction and picture, while the segments it submitted stay; other networks you joined are not told. This browser does not use a retired identity on any network again. The extension offers no way to undo this.
+- Retire an identity there: the statement goes to the network in use, whose nodes from then on take no new segments or votes from it and no longer show its name, introduction and picture, while the segments it submitted stay; in the network where you retired it, this browser does not use the identity again. Other networks you joined are not told, and there it can still be used. The extension offers no way to undo this.
 - Reset your settings (your identities are kept), or uninstall the extension, which removes everything it stored on your device.
 - Contributions you published stay part of the public record of the network.
 
@@ -76,7 +76,7 @@
 - **分类被锁定的原因（仅在您打开面板时）。** 如果一个视频有被管理员锁定的分类，而您在它上面打开了扩展的面板，扩展会向节点询问原因。只有这一个请求包含完整的视频号。
 - **跳过计数（可在设置里关闭；火狐里在您同意之前不发送）。** 跳过一个片段时，扩展会发送这个片段的编号，用于统计全网节省的时间。一个片段只属于一个视频，所以收到它的节点能知道是哪个视频。除此之外不附带任何东西：没有密钥、账号或 Cookie。
 - **您的贡献（仅在您操作时）。** 投稿片段、投票，或者设置昵称、个性签名、头像时，扩展用您的密钥对一条记录签名并发给节点：您的公钥 ID、视频号、时间和分类、您的投票、昵称、个性签名或头像，以及签名和工作量证明。这些记录是公开的，网络里的每个节点都会保存一份，事后无法删除；其他用户可以把片段踩下去，使它不再显示。头像是在扩展里画的一幅 32×32 像素画；用图片生成头像时，图片本身不会离开您的浏览器，发出去的只有画好的像素画。新的昵称、个性签名或头像会替换原来显示的内容，也都可以清空。停用身份（设置 → 身份）也会向正在使用的网络发布一条这样的记录，说明这把密钥不再使用；它和其他记录一样是公开的。您的身份在您使用的每个 bsb-mesh 网络里都通用（见“谁会收到”）：一个身份第一次在另一个网络里投稿或投票时，它的昵称、个性签名和头像也会发布到那个网络；在别的网络里改过的，会在下次在那里贡献时跟过去。
-- **您自己的统计。** 打开设置里的身份页时、第一次贡献之后、修改昵称时，以及导入密钥时，扩展会把您的公钥 ID 发给节点，读取网络上公开显示的数字、昵称、个性签名和头像，以及它是否已经停用。
+- **您自己的统计。** 打开设置里的身份页时、第一次贡献之后、修改昵称时，以及导入密钥时，扩展会把您的公钥 ID 发给节点，读取网络上公开显示的数字、昵称、个性签名和头像，以及它是否已经停用。如果您贡献过，打开扩展的弹窗时也会这样做，因为弹窗里会显示这些数字：只在上一次的结果已经超过一小时、或者您之后又投稿过片段时，以及您点了弹窗里的刷新按钮时。只看视频、没有贡献过的人，打开弹窗不会因此发送任何内容。
 - **节点列表。** 安装时，以及之后在您观看支持的网站的视频或浏览其视频列表时最多每六小时一次，扩展向一个节点询问当前的节点地址列表。在您贡献之前，以及您在设置里重新检查或核对节点时，它还会向所用的节点询问它们自身的状态。扩展没有定时器：您既没有打开支持的网站上播放或列出视频的页面、也没有打开扩展自己的页面时，它什么都不发送。
 - **网络公告。** 询问节点列表时，以及您打开扩展的弹窗或设置页而上一次的结果已经超过半小时时，扩展会向一个节点询问网络锚点节点发布的公告（维护通知、重要通知）。这个请求不包含任何关于您的信息。只会询问锚点节点担保的节点，或者您自己添加的节点。您关掉了哪些公告，只记在您的设备上。
 - **扩展的标识。** 发给节点的每个请求都会说明它来自本扩展、扩展的版本、这份扩展的来源（商店、GitHub 上的安装包，或测试版）、浏览器类别和操作系统（例如 `bsb-mesh-extension 0.7.0, cws, chrome, windows`）。同一版本、同一来源、同一平台的所有人发送的标识完全相同，它不能用来识别您或您的这次安装。在火狐里，只有您同意发送技术信息后才会带上（见“在火狐里”）。
@@ -94,7 +94,7 @@
 
 ### 3. 保存在您设备上的内容
 
-- 保存在浏览器的扩展存储里，只在这台设备上，不同步：您的设置、UP 主白名单、未提交的草稿、您投过的票（用来显示给您看）、本地的跳过计数、节点列表、您接入的网络（以及您对各个网络的节点做的选择、各个网络收到过您哪些昵称、个性签名和头像）、最近一次收到的公告和您关掉了哪些公告，以及您的身份（最多 12 个）：每个身份发布的昵称、个性签名和头像，和它的签名密钥的 32 字节种子（在火狐里，以及 140 版之前的 Chrome 和 Edge 里，身份存放在扩展自己的数据库中）。
+- 保存在浏览器的扩展存储里，只在这台设备上，不同步：您的设置、UP 主白名单、未提交的草稿、您投过的票（用来显示给您看）、本地的跳过计数、节点列表、您接入的网络（以及您对各个网络的节点做的选择、各个网络收到过您哪些昵称、个性签名和头像、上次显示的您的公开数字）、最近一次收到的公告和您关掉了哪些公告，以及您的身份（最多 12 个）：每个身份发布的昵称、个性签名和头像，和它的签名密钥的 32 字节种子（在火狐里，以及 140 版之前的 Chrome 和 Edge 里，身份存放在扩展自己的数据库中）。
 - 种子和设置分开存放，导出设置时不会带上。扩展在视频页里运行的脚本读不到它们。种子不会被发送到任何地方，只有您自己下载或复制时才会离开浏览器。已经停用的身份连同种子仍留在列表里，直到您把它移除。
 
 ### 4. 权限
@@ -113,7 +113,7 @@
 - 在“设置 → 隐私”里关闭**上报跳过次数**。在火狐里，也可以在那里或在附加组件管理器里给出或收回发送技术信息的许可。
 - 在“设置 → 节点”里决定使用哪些节点：只用一个节点、添加自己的节点，或允许使用社区节点。
 - 在“设置 → 身份”里保留多个身份：新建或导入，在它们之间切换，随时下载其中任何一个的密钥。把一个身份从列表里移除，它的密钥就从这个浏览器里丢弃，没有下载过密钥就再也用不了。
-- 也可以在那里停用一个身份：停用声明发给正在使用的网络，之后这个网络的节点不再接受它的新投稿和新投票，也不再显示它的昵称、个性签名和头像，它已经提交的片段会保留；您接入的其他网络不会收到这条声明。在这个浏览器里，停用的身份在任何网络都不再使用。扩展里没有撤销的办法。
+- 也可以在那里停用一个身份：停用声明发给正在使用的网络，之后这个网络的节点不再接受它的新投稿和新投票，也不再显示它的昵称、个性签名和头像，它已经提交的片段会保留；这个浏览器在这个网络里也不会再使用它。您接入的其他网络不会收到这条声明，在那些网络里它照常可以用。扩展里没有撤销的办法。
 - 重置设置（身份保留），或卸载扩展，卸载会清除它保存在您设备上的全部内容。
 - 已经发布的贡献会一直留在网络的公开记录里。
 

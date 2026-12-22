@@ -23,7 +23,7 @@ export const DOMAIN_STATEMENT_V1 = new TextEncoder().encode('bsb-mesh:statement:
 export type StatementBody =
   | { kind: 'bio'; body: { text: string } }
   | { kind: 'avatar'; body: AvatarBody }
-  /** `deactivated: true` switches the key off for the whole network. */
+  /** `deactivated: true` retires the key in the network the statement is made for. */
   | { kind: 'account'; body: { deactivated: boolean } };
 
 export interface SignedStatementV1 {

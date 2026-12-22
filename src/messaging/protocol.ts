@@ -10,6 +10,7 @@ import type {
 } from '../core/types';
 import type { Announcement } from '../core/announcements';
 import type { AvatarBody } from '../core/avatar';
+import type { Contribution } from '../core/contribution';
 import type { NetworkSighting } from '../core/networks';
 import type { ExtensionSettings, PersistedVideoDrafts } from '../storage/schema';
 
@@ -81,6 +82,12 @@ export type ExtensionRequest =
       type: 'GET_NATIVE_IDENTITY';
       service?: ServiceName;
     }
+  /**
+   * What the identity in use has done for others in the network in use, for the popup. Answers with
+   * what is known; `ask` lets a node be asked first (`auto`: only for somebody who has contributed,
+   * and rarely; `now`: the user pressed the button).
+   */
+  | { type: 'GET_CONTRIBUTION'; ask?: 'auto' | 'now' }
   /** The identities this browser holds (never their keys). */
   | { type: 'LIST_IDENTITIES' }
   /**
@@ -110,10 +117,10 @@ export type ExtensionRequest =
   /** The picture (32 x 32 pixels, 16 colours); `null` takes it away. */
   | { type: 'SET_AVATAR'; avatar: AvatarBody | null }
   /**
-   * Retires the identity in use for the whole network in use (other networks the user joined are
-   * not told; this browser uses it on none of them again). Once a node has taken that, it stays in
-   * the list (retired, key and all) and another one is put in use: `next` names one of the list,
-   * without it a new one is made. There is no way back in the extension.
+   * Retires the identity in use in the network in use; in the other networks the user joined it
+   * goes on as before. Once a node has taken that, it stays in the list (retired here, key and all)
+   * and another one is put in use: `next` names one of the list, without it a new one is made.
+   * There is no way back in the extension.
    */
   | { type: 'DEACTIVATE_IDENTITY'; next?: string }
   /** The announcements the user has not closed; asks a node again if what is kept is old. */
@@ -248,10 +255,23 @@ export interface NativeIdentityResponse {
   avatar: AvatarBody | null;
   /** Anchor nodes that hide them from others, if any. */
   hiddenBy: string[];
-  /** The key is switched off for the whole network: it can no longer submit or vote. */
+  /** The key was retired in the network in use: there it can no longer submit or vote. */
   deactivated: boolean;
   info?: UserInfoResponse;
   error?: string;
+}
+
+/** The figures the popup shows of the identity in use (`core/contribution.ts`). */
+export interface ContributionResponse {
+  /** False: a node was to be asked and did not answer. What was known is there all the same. */
+  ok: boolean;
+  keyId: string;
+  contributed: boolean;
+  figures: Contribution | null;
+  /** The figures are old enough to be asked for again by itself. */
+  due: boolean;
+  /** The identity was retired in the network in use. */
+  retired: boolean;
 }
 
 export interface BasicActionResponse {
@@ -270,8 +290,10 @@ export interface IdentityEntry {
   isDefaultDisplayName: boolean;
   bio: string;
   avatar: AvatarBody | null;
-  /** Retired for the whole network: kept, but it cannot be put in use. */
+  /** Retired in the network in use: kept, but it cannot be put in use there. */
   deactivated: boolean;
+  /** The other networks it was retired in (their IDs). */
+  retiredElsewhere: string[];
   active: boolean;
   addedAt: number;
   lastUsedAt: number;

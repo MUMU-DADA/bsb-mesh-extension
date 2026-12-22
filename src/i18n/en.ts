@@ -46,13 +46,40 @@ export const EN: MessageCatalog = {
     keepCreator: 'Never skip',
     keepCreatorLong: 'Never skip this creator automatically',
     statSkips: 'Segments skipped',
-    statSaved: 'Time saved',
+    statSaved: 'Saved for you',
     netReady: (n) => (n === 1 ? 'Network ready · 1 node' : `Network ready · ${n} nodes`),
     netDown: 'No node can be reached right now',
     netNone: 'No node to use yet',
     networkIs: (name) => `Network in use: ${name}`,
     netNeedsAccess: 'Nodes need your permission',
     settings: 'Settings',
+    work: {
+      title: 'What you did for others',
+      segments: 'Segments',
+      skips: 'Skipped',
+      saved: 'Saved for everybody',
+      units: {
+        minutes: () => 'min',
+        hours: (n) => (n === '1' ? 'hour' : 'hours'),
+        days: (n) => (n === '1' ? 'day' : 'days'),
+        years: (n) => (n === '1' ? 'year' : 'years'),
+      },
+      updated: (minutes) =>
+        minutes < 1
+          ? 'Updated just now'
+          : minutes < 60
+            ? `Updated ${minutes} min ago`
+            : minutes < 1440
+              ? `Updated ${Math.floor(minutes / 60)} h ago`
+              : `Updated ${Math.floor(minutes / 1440)} d ago`,
+      asking: 'Updating…',
+      failed: (known) => (known ? 'No answer, not updated' : 'No answer, try again later'),
+      refresh: 'Update the figures',
+      none: 'Mark a segment, and the time it saves everybody shows up here.',
+      retired: (net) => `Retired on ${net}`,
+      lineSaved: (time) => `${time} saved for all`,
+      lineSegments: (n) => (n === '1' ? '1 segment' : `${n} segments`),
+    },
   },
   options: {
     title: 'bsb-mesh settings',
@@ -234,7 +261,6 @@ export const EN: MessageCatalog = {
           'Each .key file is the key of one identity. In the add-on, Options → Identity → “Import key file” takes one .key file, or this whole .zip file to bring them all back at once.',
         warning: 'Whoever has these keys can act as these identities: do not send them to anyone.',
         inUse: 'in use',
-        retired: 'retired',
         nothing: 'No key was found in this file.',
         imported: (added, there, left) =>
           [
@@ -259,7 +285,9 @@ export const EN: MessageCatalog = {
         newBtn: 'New identity',
         newDone: 'A new identity is in use; the earlier one is still in the list',
         full: 'The list is full: remove an identity you do not use first',
-        importRetired: 'The identity of this key was retired: it was added to the list but cannot be used',
+        retiredElsewhere: (names) => `Retired on ${names.join(', ')}`,
+        importRetired: (net) =>
+          `The identity of this key was retired on ${net}: it was added to the list but cannot be used there`,
       },
       remove: {
         title: 'Remove this identity',
@@ -269,16 +297,14 @@ export const EN: MessageCatalog = {
         withoutBackup: 'Remove without a backup',
       },
       off: {
-        row: 'Retire the identity in use',
+        row: (net) => `Retire this identity on ${net}`,
         rowHint: (net, others) =>
-          `Tells ${net} that this key is no longer used. Unlike switching or removing, this browser does not use a retired identity on any network again.` +
+          `Tells ${net} that this key is no longer used. This cannot be undone.` +
           (others === 0
             ? ''
-            : others === 1
-              ? ' The other network you joined is not told.'
-              : ` The ${others} other networks you joined are not told.`),
+            : ` It holds on ${net} only: on the ${others === 1 ? 'other network' : `${others} other networks`} you joined, this identity can still be used.`),
         button: 'Retire…',
-        title: 'Retire this identity',
+        title: (net) => `Retire this identity on ${net}`,
         what: (net) =>
           `Retiring publishes a statement to ${net}, signed with your key. From then on, on that network:`,
         effects: [
@@ -286,17 +312,19 @@ export const EN: MessageCatalog = {
           'no node takes new segments or votes from this identity;',
           'the segments you submitted stay and keep being skipped for everybody.',
         ],
-        elsewhere: (names) =>
-          `The other networks you joined (${names.join(', ')}) are not told: there this identity stays valid. In this browser, though, it cannot be used on any network again.`,
-        noWayBack: 'The extension offers no way back: a retired identity cannot be put in use again.',
-        keeps: 'It stays in the list of identities (marked "Retired"), and its key can still be downloaded.',
+        elsewhere: (net, names) =>
+          `This holds on ${net} only. On the other networks you joined (${names.join(', ')}) this identity can still be used. If you do not want to use it there either, switch to that network and retire it once more.`,
+        noWayBack: (net) =>
+          `The extension offers no way back: on ${net}, a retired identity cannot be put in use again.`,
+        keeps: 'It stays in the list of identities, and its key can still be downloaded.',
         then: 'Afterwards use',
         thenNew: 'A new identity',
         agree: 'I understand that this cannot be undone',
         go: 'Retire this identity',
         going: 'Retiring…',
         done: 'Retired: another identity is in use now',
-        isOff: 'This identity was retired: in this browser it cannot submit or vote, and its name, introduction and picture cannot be changed. Switch to another identity in the list below, or make a new one.',
+        isOff: (net) =>
+          `This identity was retired on ${net}: there it cannot submit or vote, and its name, introduction and picture cannot be changed. Switch to another identity in the list below, or make a new one.`,
         mainNet: 'the main network',
         named: (name) => `“${name}”`,
       },
@@ -414,10 +442,10 @@ export const EN: MessageCatalog = {
     bioBadCharacters: 'The introduction holds characters that cannot be used (line breaks or invisible ones)',
     badAvatar: 'The data of this picture is not right: please draw it again',
     notTaken: 'The node did not take it: please try again later',
-    identityOff: 'This identity was retired and can no longer submit or vote. Switch to another one or make a new one in Options → Identity.',
+    identityOff: 'This identity was retired on the network in use and can no longer submit or vote there. Switch to another one or make a new one in Options → Identity.',
     notSwitchedOff: 'The node does not show this identity as retired; the key was left alone. Please try again later.',
     listFull: 'The list of identities is full (12 at most): remove one you do not use first.',
-    identityRetired: 'This identity was retired and cannot be put in use.',
+    identityRetired: 'This identity was retired on the network in use and cannot be put in use there.',
     cannotRemoveActive: 'The identity in use cannot be removed: switch to another one first.',
     networkChanged: 'This address belongs to another network now: please look again.',
     networkListFull: 'The list of networks is full (12 at most): remove one you do not use first.',

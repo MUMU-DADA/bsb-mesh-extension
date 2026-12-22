@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'preact/hooks';
 import { formatTime, getCategoryColor } from '../../core/categories';
 import type { SegmentCategory } from '../../core/types';
-import { formatDuration, getMessages, resolveLocale } from '../../i18n';
+import { formatDuration, getMessages, resolveLocale, type MessageCatalog } from '../../i18n';
 import type {
+  ContributionResponse,
   MeshStatusResponse,
   TabSegmentSummary,
   TabVideoStateResponse,
 } from '../../messaging/protocol';
 import { ask, askTab } from '../../messaging/channel';
 import { Announcements } from '../../ui/Announcements';
-import { AvatarImage } from '../../ui/AvatarImage';
+import { Face } from '../../ui/Face';
+import { shortCount, timeInOneUnit } from '../../ui/figures';
 import { isMainNetwork } from '../../core/networks';
 import { createDefaultSettings, type ExtensionSettings } from '../../storage/schema';
 import { Icon, Mark, Switch } from '../../ui/kit';
@@ -63,6 +65,103 @@ function Timeline(props: {
   );
 }
 
+/**
+ * Who the user is on the network and what that identity has done for others: the picture of the
+ * popup when there is no video to show. With figures it is dark in both looks, like the head of
+ * every page of the network's console; without any there is nothing to put on a stage, and it is a
+ * card like the others.
+ */
+function MyWork(props: {
+  t: MessageCatalog;
+  locale: string;
+  network: ExtensionSettings['activeNetwork'];
+  /** The network's name, for a user who has more than one: the figures are those of one network. */
+  netName: string;
+  status: MeshStatusResponse | null;
+  work: ContributionResponse | null;
+  asking: boolean;
+  failed: boolean;
+  onRefresh: () => void;
+}) {
+  const { status, work, locale, network } = props;
+  const w = props.t.popup.work;
+  const known = work?.figures ?? null;
+  // Somebody who has contributed but was never asked about: the places of the figures, still empty.
+  const waiting = !known && Boolean(work?.contributed);
+  const shown = waiting || Boolean(known && (known.segments > 0 || known.skips > 0));
+  const [saved, unit] = timeInOneUnit(w.units, known?.minutesSaved ?? 0, locale);
+  const count = (value: number | undefined) =>
+    value === undefined ? <dd>–</dd> : <dd title={value.toLocaleString(locale)}>{shortCount(value, locale)}</dd>;
+  const { mainNet, named } = props.t.options.identity.off;
+  const retired = Boolean(work?.retired) && !props.asking && !props.failed;
+  const note = props.asking
+    ? w.asking
+    : props.failed
+      ? w.failed(Boolean(known))
+      : retired
+        ? w.retired(isMainNetwork(network.networkId) ? mainNet : named(network.name))
+        : shown && known && known.at > 0
+          ? w.updated(Math.floor(Math.max(0, Date.now() - known.at) / 60_000))
+          : '';
+  // (The sentence about retiring names the network itself.)
+  const net = retired ? '' : props.netName;
+  return (
+    <section class={`work${shown ? ' stage' : ''}`} aria-label={w.title}>
+      <div class="work-head">
+        <button
+          type="button"
+          class="work-who"
+          title={status?.keyId}
+          onClick={() => openSettings('identity')}
+        >
+          <Face keyId={status?.keyId ?? ''} avatar={status?.avatar ?? null} size={40} round />
+          <span>
+            <strong>{status?.displayName ?? ''}</strong>
+            <small class={retired ? 'warn' : undefined} aria-live="polite">
+              {net && <span>{net}</span>}
+              {net && note && ' · '}
+              {note}
+            </small>
+          </span>
+        </button>
+        <button
+          type="button"
+          class={`work-again${props.asking ? ' spinning' : ''}`}
+          title={w.refresh}
+          aria-label={w.refresh}
+          disabled={props.asking}
+          onClick={props.onRefresh}
+        >
+          <Icon name="refresh" />
+        </button>
+      </div>
+      {shown ? (
+        <div class="work-figures">
+          <div class="work-saved">
+            <span>{w.saved}</span>
+            <strong>
+              {known ? saved : '–'}
+              {known && <small>{unit}</small>}
+            </strong>
+          </div>
+          <dl>
+            <div>
+              <dt>{w.segments}</dt>
+              {count(known?.segments)}
+            </div>
+            <div>
+              <dt>{w.skips}</dt>
+              {count(known?.skips)}
+            </div>
+          </dl>
+        </div>
+      ) : (
+        <p class="work-none">{w.none}</p>
+      )}
+    </section>
+  );
+}
+
 export function App() {
   const [settings, setSettings] = useState<ExtensionSettings>(createDefaultSettings());
   const [status, setStatus] = useState<MeshStatusResponse | null>(null);
@@ -70,6 +169,9 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
   const [reloading, setReloading] = useState(false);
+  const [work, setWork] = useState<ContributionResponse | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [askFailed, setAskFailed] = useState(false);
   const t = getMessages(settings.locale);
 
   const loadActiveTabState = async () => {
@@ -105,8 +207,34 @@ export function App() {
     }
   };
 
+  /** Asks a node for the figures of the identity in use; what was known stays until it answers. */
+  const askForWork = async (how: 'auto' | 'now') => {
+    setAsking(true);
+    setAskFailed(false);
+    try {
+      const next = (await ask({ type: 'GET_CONTRIBUTION', ask: how })) as ContributionResponse;
+      setWork(next);
+      setAskFailed(!next.ok);
+    } catch {
+      setAskFailed(true);
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  /** What is known shows at once. Only for somebody who has contributed is it brought up to date. */
+  const loadWork = async () => {
+    try {
+      const known = (await ask({ type: 'GET_CONTRIBUTION' })) as ContributionResponse;
+      setWork(known);
+      if (known.due) void askForWork('auto');
+    } catch {
+      // The worker is still starting: the popup does without the figures.
+    }
+  };
+
   useEffect(() => {
-    void Promise.all([loadAll(), loadActiveTabState()]).finally(() => setReady(true));
+    void Promise.all([loadAll(), loadActiveTabState(), loadWork()]).finally(() => setReady(true));
   }, []);
 
   useEffect(() => {
@@ -173,6 +301,29 @@ export function App() {
           ? t.popup.netNeedsAccess
           : t.popup.netNone;
   const netTone = net.kind === 'ready' ? 'good' : net.kind === 'down' ? 'bad' : 'warn';
+  const locale = resolveLocale(settings.locale);
+  /**
+   * Which network this is, for a user who has more than one: what an identity has done counts in
+   * each of them separately. Whoever only has the main one need not know that there are networks.
+   */
+  const netName =
+    settings.savedNetworks.length < 2
+      ? ''
+      : isMainNetwork(settings.activeNetwork.networkId)
+        ? t.options.network.mainName
+        : settings.activeNetwork.name;
+  /** No video: the identity and its figures have the middle of the popup, else one line at its foot. */
+  const bigWork = settings.enabled && !tabState;
+  const done = work?.figures;
+  const workLine = work?.retired
+    ? t.options.identity.list.retired
+    : done && done.minutesSaved >= 1
+      ? t.popup.work.lineSaved(
+          timeInOneUnit(t.popup.work.units, done.minutesSaved, locale).join(' '),
+        )
+      : done && done.segments > 0
+        ? t.popup.work.lineSegments(shortCount(done.segments, locale))
+        : '';
   const swatch = (category: SegmentCategory) => ({
     background: getCategoryColor(category, settings.categoryColors),
   });
@@ -203,13 +354,26 @@ export function App() {
           <p>{t.popup.pausedHint}</p>
         </section>
       ) : !tabState ? (
-        <section class="card empty">
-          <span class="empty-ico">
-            <Icon name="video" size={20} />
-          </span>
-          <h2>{t.popup.noVideoTitle}</h2>
-          <p>{t.popup.noVideoHint}</p>
-        </section>
+        <>
+          <section class="no-video">
+            <Icon name="video" size={18} />
+            <div>
+              <h2>{t.popup.noVideoTitle}</h2>
+              <p>{t.popup.noVideoHint}</p>
+            </div>
+          </section>
+          <MyWork
+            t={t}
+            locale={locale}
+            network={settings.activeNetwork}
+            netName={netName}
+            status={status}
+            work={work}
+            asking={asking}
+            failed={askFailed}
+            onRefresh={() => void askForWork('now')}
+          />
+        </>
       ) : siteOff ? (
         <section class="card empty">
           <span class="empty-ico">
@@ -320,36 +484,40 @@ export function App() {
         </div>
       </section>
 
-      <footer class="foot">
+      <footer class={`foot${bigWork ? ' one-row' : ''}`}>
         <button type="button" class="foot-row" onClick={() => openSettings('network')}>
           <i class={`dot ${netTone}`} />
           <span>{netText}</span>
-          {!isMainNetwork(settings.activeNetwork.networkId) && (
-            <span class="net-name" title={t.popup.networkIs(settings.activeNetwork.name)}>
-              {settings.activeNetwork.name}
+          {!bigWork && netName && (
+            <span class="net-name" title={t.popup.networkIs(netName)}>
+              {netName}
             </span>
           )}
           <Icon name="chevron" />
         </button>
-        <div class="foot-bar">
-          <button
-            type="button"
-            class="who"
-            title={status?.keyId}
-            onClick={() => openSettings('identity')}
-          >
-            {status?.avatar ? (
-              <AvatarImage avatar={status.avatar} size={20} round />
-            ) : (
-              <Icon name="user" />
-            )}
-            <span>{status?.displayName ?? ''}</span>
-          </button>
-          <button type="button" class="btn quiet small" onClick={() => openSettings()}>
+        {bigWork ? (
+          <button type="button" class="btn small" onClick={() => openSettings()}>
             <Icon name="sliders" />
             {t.popup.settings}
           </button>
-        </div>
+        ) : (
+          <div class="foot-bar">
+            <button
+              type="button"
+              class="who"
+              title={status?.keyId}
+              onClick={() => openSettings('identity')}
+            >
+              <Face keyId={status?.keyId ?? ''} avatar={status?.avatar ?? null} size={20} round />
+              <span class="who-name">{status?.displayName ?? ''}</span>
+              {workLine && <span class="who-work">{workLine}</span>}
+            </button>
+            <button type="button" class="btn quiet small" onClick={() => openSettings()}>
+              <Icon name="sliders" />
+              {t.popup.settings}
+            </button>
+          </div>
+        )}
       </footer>
     </main>
   );

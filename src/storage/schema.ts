@@ -101,10 +101,12 @@ export interface StoredIdentity {
   avatar: AvatarBody | null;
   avatarRev: number;
   /**
-   * The key was switched off for the whole network (a signed `account` statement): nodes take no
-   * new segments or votes of it. Learned from the network when the key is imported or looked at.
+   * The networks this key was retired in, by network ID: a signed `account` statement holds in the
+   * one network it was made for, whose nodes take no new segments or votes of the key. Everywhere
+   * else the identity goes on as before. Learned from the network when the key is retired,
+   * imported or looked at.
    */
-  deactivated: boolean;
+  retiredIn: string[];
   accountRev: number;
 }
 
@@ -118,7 +120,7 @@ export function freshIdentity(masterSeedHex: string, displayName: string | null 
     bioRev: 0,
     avatar: null,
     avatarRev: 0,
-    deactivated: false,
+    retiredIn: [],
     accountRev: 0,
   };
 }
@@ -152,9 +154,22 @@ export function readStoredIdentity(raw: Partial<StoredIdentity> | undefined): St
         ? { palette: raw.avatar.palette, pixels: raw.avatar.pixels }
         : null,
     avatarRev: rev(raw?.avatarRev),
-    deactivated: raw?.deactivated === true,
+    retiredIn: readRetiredIn(raw),
     accountRev: rev(raw?.accountRev),
   };
+}
+
+/**
+ * Up to 0.8.2 an identity was either in use or retired, for every network at once (`deactivated`).
+ * There the main network is the one that was told: other networks had been joinable for a day.
+ */
+function readRetiredIn(raw: unknown): string[] {
+  const stored = raw as { retiredIn?: unknown; deactivated?: unknown } | null | undefined;
+  const ids = (Array.isArray(stored?.retiredIn) ? stored.retiredIn : []).filter(
+    (id): id is string => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id),
+  );
+  if (stored?.deactivated === true) ids.push(MAINNET_PROFILE.networkId);
+  return [...new Set(ids)];
 }
 
 function rev(value: unknown): number {
@@ -190,6 +205,8 @@ export const STORAGE_KEYS = {
    * (`core/profile-sync.ts`): the identity is the same everywhere, so is what it says of itself.
    */
   PROFILE_SYNC: 'bsb_mesh_profile_sync_v1',
+  /** What each network last said an identity has done for others (`core/contribution.ts`). */
+  CONTRIBUTIONS: 'bsb_mesh_contributions_v1',
 } as const;
 
 export const DEFAULT_CATEGORY_BEHAVIORS: Record<BuiltinCategory, CategoryBehavior> = {

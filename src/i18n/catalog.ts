@@ -65,6 +65,26 @@ export interface MessageCatalog {
     networkIs: (name: string) => string;
     netNeedsAccess: string;
     settings: string;
+    /** What the identity in use has done for others in the network in use. */
+    work: {
+      title: string;
+      segments: string;
+      skips: string;
+      saved: string;
+      /** The time saved in the one unit that suits it: the word that follows the number. */
+      units: Record<'minutes' | 'hours' | 'days' | 'years', (n: string) => string>;
+      /** How long ago a node said so, in minutes. */
+      updated: (minutes: number) => string;
+      asking: string;
+      /** Whether there are figures from before to go on showing. */
+      failed: (known: boolean) => string;
+      refresh: string;
+      none: string;
+      retired: (net: string) => string;
+      /** One line beside the name: the time saved, or the segments while they have saved none. */
+      lineSaved: (time: string) => string;
+      lineSegments: (n: string) => string;
+    };
   };
   options: {
     title: string;
@@ -230,7 +250,6 @@ export interface MessageCatalog {
         howTo: string;
         warning: string;
         inUse: string;
-        retired: string;
         nothing: string;
         imported: (added: number, there: number, left: number) => string;
       };
@@ -249,7 +268,9 @@ export interface MessageCatalog {
         newBtn: string;
         newDone: string;
         full: string;
-        importRetired: string;
+        /** The other networks an entry was retired in, as sentences name them. */
+        retiredElsewhere: (names: string[]) => string;
+        importRetired: (net: string) => string;
       };
       /** The question before an identity is taken out of the list (its key goes with it). */
       remove: {
@@ -261,19 +282,20 @@ export interface MessageCatalog {
       };
       /** Switching the key off for the whole network. */
       off: {
-        row: string;
         /**
-         * `net`: the network in use, as a sentence names it (`mainNet` / `named`); `others`: how
-         * many more networks the user joined. Only the network in use hears of it.
+         * `net`: the network in use, as a sentence names it (`mainNet` / `named`). Retiring is a
+         * matter of that network only: in the others the identity goes on as before.
          */
+        row: (net: string) => string;
+        /** `others`: how many more networks the user joined. */
         rowHint: (net: string, others: number) => string;
         button: string;
-        title: string;
+        title: (net: string) => string;
         what: (net: string) => string;
         effects: string[];
-        /** The other networks the user joined, as sentences name them: they are not told. */
-        elsewhere: (names: string[]) => string;
-        noWayBack: string;
+        /** The other networks the user joined, as sentences name them. */
+        elsewhere: (net: string, names: string[]) => string;
+        noWayBack: (net: string) => string;
         keeps: string;
         then: string;
         thenNew: string;
@@ -281,8 +303,11 @@ export interface MessageCatalog {
         go: string;
         going: string;
         done: string;
-        /** Shown when the key in use (an imported one) is switched off. */
-        isOff: string;
+        /**
+         * Shown when the identity in use was retired in the network in use (from another browser, or
+         * the user came back to this network with it).
+         */
+        isOff: (net: string) => string;
         /** How a sentence names a network: the main one, and another one by its name. */
         mainNet: string;
         named: (name: string) => string;

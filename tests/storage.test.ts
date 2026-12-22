@@ -36,7 +36,7 @@ describe('settings and identity are kept apart', () => {
       bioRev: 0,
       avatar: null,
       avatarRev: 0,
-      deactivated: false,
+      retiredIn: [],
       accountRev: 0,
     });
     expect(readStoredIdentity(undefined)).toEqual({
@@ -47,7 +47,7 @@ describe('settings and identity are kept apart', () => {
       bioRev: 0,
       avatar: null,
       avatarRev: 0,
-      deactivated: false,
+      retiredIn: [],
       accountRev: 0,
     });
   });
