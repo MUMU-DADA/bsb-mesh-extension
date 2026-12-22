@@ -7,255 +7,487 @@
   <meta name="description" content="bsb-mesh 浏览器扩展：自动跳过 B 站和 YouTube 视频里的广告与废话片段，片段由大家一起标注，数据放在去中心化的网络上。免费、开源、不用注册。Skips sponsor reads and filler inside Bilibili and YouTube videos.">
   <meta property="og:title" content="bsb-mesh · 跳过 B 站与 YouTube 视频里的赞助广告">
   <meta property="og:description" content="Free and open source. Segments are marked by its users and shared over a decentralized network.">
-  <meta property="og:image" content="assets/shot-skip-zh.webp">
+  <meta property="og:url" content="https://mumu-dada.github.io/bsb-mesh-extension/">
+  <meta property="og:image" content="https://mumu-dada.github.io/bsb-mesh-extension/assets/share.jpg">
   <link rel="icon" href="assets/icon-128.png">
   <style>
+    /*
+     * The look of the network's console and of the extension's own settings page: white ground, one
+     * dark stage for what is worth a look, hairlines instead of cards, and the page as one progress
+     * bar whose chapters are its sections.
+     */
     :root {
       color-scheme: light dark;
-      --bg: #f6f7f9;
-      --card: #ffffff;
-      --ink: #16181d;
-      --ink2: #535a66;
-      --ink3: #7d8490;
-      --line: #dfe3e8;
-      --accent: #2a7ce0;
-      --accent-ink: #1c63bb;
-      --accent-wash: #e8f1fc;
-      --warn-wash: #fff6dd;
-      --warn-ink: #7a5600;
-      --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.06);
+      --page: #ffffff;
+      --tint: #f3f4f4;
+      --ink: #131517;
+      --ink2: #4c5258;
+      --ink3: #696f76;
+      --line: #e5e7e9;
+      --line2: #c9cdd1;
+      --track: #e2e5e7;
+      --accent: #2176d9;
+      --accent-ink: #185fb8;
+      --accent-wash: #e6f0fc;
+      --on-accent: #ffffff;
+      --save: #14a44d;
+      --warn-wash: #fdf1d3;
+      --warn-ink: #7d5200;
+      --pad: 44px;
+      --edge: 12px;
+      --stage: radial-gradient(120% 110% at 10% -10%, #2d3237 0%, #191c1f 44%, #0f1113 100%);
+      --sans: system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+    .stage, .scene {
+      color-scheme: dark;
+      --tint: #22262a;
+      --ink: #f1f2f4;
+      --ink2: #b6bcc3;
+      --ink3: #949ba3;
+      --line: #2f343a;
+      --line2: #4a5159;
+      --track: #3a4148;
+      --accent: #3f95f2;
+      --accent-ink: #84baf6;
+      --on-accent: #06101c;
+      --save: #1fb85c;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #0e1014;
-        --card: #171a20;
-        --ink: #eceef1;
-        --ink2: #a9aeb7;
-        --ink3: #7f858f;
-        --line: #2a2f38;
-        --accent: #3a8dee;
-        --accent-ink: #84b9f3;
-        --accent-wash: #16263b;
-        --warn-wash: #2c2410;
-        --warn-ink: #f1cf7a;
-        --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.3);
+        --page: #17191c;
+        --tint: #202327;
+        --ink: #f1f2f4;
+        --ink2: #b6bcc3;
+        --ink3: #949ba3;
+        --line: #2b2f34;
+        --line2: #454b52;
+        --track: #343a41;
+        --accent: #3f95f2;
+        --accent-ink: #84baf6;
+        --accent-wash: #17304c;
+        --on-accent: #06101c;
+        --save: #1fb85c;
+        --warn-wash: #35290f;
+        --warn-ink: #f4c45c;
+        --stage: radial-gradient(120% 110% at 10% -10%, #23272c 0%, #101214 44%, #08090a 100%);
       }
     }
+    @media (max-width: 960px) { :root { --pad: 28px; --edge: 8px; } }
+    @media (max-width: 560px) { :root { --pad: 20px; --edge: 6px; } }
+
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--ink);
-      font: 16px/1.65 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-      -webkit-font-smoothing: antialiased;
-    }
+    html { scroll-behavior: smooth; scroll-padding-top: 84px; -webkit-text-size-adjust: 100%; }
+    body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.65 var(--sans); -webkit-font-smoothing: antialiased; }
+    h1, h2, h3, p { margin: 0; }
+    button { font: inherit; color: inherit; }
+    a { color: var(--accent-ink); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
     /* One page, two languages: the one that is not chosen is not shown. */
     html[data-lang="zh"] .en, html[data-lang="en"] .zh { display: none !important; }
-    a { color: var(--accent-ink); }
-    code {
-      padding: 1px 5px;
-      border-radius: 5px;
-      background: var(--accent-wash);
-      font: 0.88em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      word-break: break-all;
-    }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+    code { padding: 1px 6px; border-radius: 5px; background: var(--tint); font-family: var(--mono); font-size: 0.88em; overflow-wrap: anywhere; }
+    .top-in, .wrap { max-width: 1240px; margin: 0 auto; padding: 0 var(--pad); }
 
-    header { display: flex; align-items: center; gap: 14px; padding: 18px 0; }
-    header img { width: 34px; height: 34px; margin-right: -4px; }
-    header .name { font-weight: 700; font-size: 1.1rem; letter-spacing: 0.01em; }
-    header .gap { flex: 1; }
-    header a.plain { color: var(--ink2); text-decoration: none; font-size: 0.92rem; }
-    header a.plain:hover { color: var(--ink); }
-    .lang {
-      padding: 5px 11px;
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      background: var(--card);
-      color: var(--ink2);
-      font: inherit;
-      font-size: 0.86rem;
-      cursor: pointer;
-    }
-    .lang:hover { color: var(--ink); border-color: var(--ink3); }
+    /* The bar at the top: the sections of the page are the chapters of one video. */
+    .top { position: sticky; top: 0; z-index: 20; background: var(--page); }
+    .top-in { display: flex; align-items: center; gap: 28px; min-height: 60px; }
+    .brand { display: flex; flex: none; align-items: center; gap: 10px; color: inherit; font-size: 16.5px; font-weight: 700; text-decoration: none; }
+    .brand img { width: 28px; height: 28px; border-radius: 23%; }
+    .nav { position: relative; display: flex; flex: 1; gap: 3px; min-width: 0; max-width: 620px; }
+    .nav-item { position: relative; display: grid; flex: 1 1 auto; place-items: center; min-height: 60px; padding: 0 12px; color: var(--ink2); font-size: 14.5px; text-decoration: none; white-space: nowrap; }
+    .nav-item::after { position: absolute; right: 0; bottom: 8px; left: 0; height: 3px; border-radius: 1.5px; background: linear-gradient(90deg, var(--accent) calc(var(--p, 0) * 100%), var(--track) 0); content: ""; }
+    .nav-item:hover, .nav-item.now { color: var(--ink); }
+    .nav-item.now { font-weight: 650; }
+    .nav-head { position: absolute; top: 44.5px; left: -6px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--page); pointer-events: none; will-change: transform; }
+    .links { display: flex; flex: none; align-items: center; gap: 18px; margin-left: auto; font-size: 14.5px; }
+    .links a { color: var(--ink2); text-decoration: none; }
+    .links a:hover { color: var(--ink); }
+    .lang { padding: 5px 13px; border: 1px solid var(--line2); border-radius: 999px; background: none; cursor: pointer; }
+    .lang:hover { border-color: var(--ink3); }
 
-    .hero { padding: 26px 0 8px; text-align: center; }
-    .hero h1 { margin: 0 auto 12px; max-width: 760px; font-size: clamp(1.7rem, 4.4vw, 2.5rem); line-height: 1.22; letter-spacing: -0.01em; }
-    .hero p.lead { margin: 0 auto; max-width: 640px; color: var(--ink2); font-size: 1.06rem; }
-
-    .install { margin: 28px auto 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-    .opt {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      padding: 18px;
-      border: 1px solid var(--line);
-      border-radius: 16px;
-      background: var(--card);
-      text-align: left;
-    }
-    .opt.mine { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash), var(--shadow); order: -1; }
-    .opt h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.02rem; }
-    .opt h2 .yours {
-      display: none;
-      padding: 1px 8px;
-      border-radius: 999px;
-      background: var(--accent-wash);
-      color: var(--accent-ink);
-      font-size: 0.72rem;
-      font-weight: 600;
-    }
-    .opt.mine h2 .yours { display: inline-block; }
-    .opt p { margin: 0; color: var(--ink2); font-size: 0.9rem; flex: 1; }
-    .opt .state { display: none; align-items: center; gap: 6px; color: var(--warn-ink); font-size: 0.84rem; }
-    .opt.waiting .state { display: flex; }
-    .opt .state::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #e0a100; }
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      min-height: 42px;
-      padding: 8px 16px;
-      border: 1px solid var(--line);
-      border-radius: 11px;
-      background: var(--card);
-      color: var(--ink);
-      font-weight: 600;
-      font-size: 0.95rem;
-      text-decoration: none;
-      text-align: center;
-    }
+    /* The stage: what it is, and the film that shows it. */
+    .stage { position: relative; display: grid; grid-template-columns: minmax(0, 0.64fr) minmax(0, 1fr); gap: 32px 56px; align-items: center; margin: 6px calc(var(--edge) - var(--pad)) 0; padding: 44px calc(var(--pad) - var(--edge)) 36px; border-radius: 22px; background: var(--stage); color: var(--ink); }
+    h1 { font-size: clamp(32px, 3.5vw, 46px); font-weight: 700; letter-spacing: -0.022em; line-height: 1.17; text-wrap: balance; }
+    /* (A Chinese line may break anywhere: here only between these.) */
+    .w { display: inline-block; }
+    .lead { margin-top: 20px; color: var(--ink2); font-size: 17px; text-wrap: pretty; }
+    .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 30px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border: 1px solid var(--line2); border-radius: 11px; background: none; color: var(--ink); font-weight: 600; text-align: center; text-decoration: none; cursor: pointer; transition: background-color 0.14s, border-color 0.14s; }
     .btn:hover { border-color: var(--ink3); }
-    .btn.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
-    .btn.primary:hover { filter: brightness(1.07); }
-    .opt.waiting .btn.primary { border-color: var(--line); background: var(--card); color: var(--ink); }
-    .opt .more { font-size: 0.84rem; color: var(--ink3); }
-    .note-mobile {
-      display: none;
-      margin: 22px auto 0;
-      max-width: 640px;
-      padding: 12px 16px;
-      border-radius: 12px;
-      background: var(--warn-wash);
-      color: var(--warn-ink);
-      font-size: 0.92rem;
-    }
+    .btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); }
+    .btn.primary:hover { background: var(--accent-ink); }
+    .btn.large { min-height: 52px; padding: 0 26px; font-size: 17px; }
+    .cta a:not(.btn) { color: var(--ink2); text-underline-offset: 3px; }
+    .cta a:not(.btn):hover { color: var(--ink); }
+    .note-mobile { display: none; margin-top: 26px; padding: 12px 16px; border-radius: 12px; background: rgba(255, 255, 255, 0.1); }
     html[data-device="mobile"] .note-mobile { display: block; }
+    html[data-device="mobile"] .cta { display: none; }
 
-    .shot { margin: 34px auto 0; border-radius: 18px; overflow: hidden; box-shadow: var(--shadow); border: 1px solid var(--line); background: #0d1b33; }
-    .shot img { display: block; width: 100%; height: auto; }
+    .player { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 14px; background: #000; user-select: none; -webkit-user-select: none; }
+    .film { position: absolute; inset: 0; width: 100%; height: 100%; font-family: var(--sans); font-weight: 800; }
+    .sc { opacity: 0; visibility: hidden; transition: opacity 0.16s, visibility 0s 0.16s; }
+    .sc.on { opacity: 1; visibility: visible; transition: opacity 0.16s; }
+    .player.still .film *, .sc:not(.on) * { animation-play-state: paused !important; }
+    .film g, .film circle, .film path { transform-box: view-box; }
+    .steam path { animation: steam 4.6s ease-in-out infinite; }
+    .steam path:nth-child(2) { animation-delay: -1.6s; }
+    .steam path:nth-child(3) { animation-delay: -3s; }
+    @keyframes steam { 50% { transform: translateY(-10px); } }
+    .knife { animation: chop 0.62s cubic-bezier(0.5, 0, 0.7, 1) infinite; }
+    @keyframes chop { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-32px); } 88% { transform: translateY(0); } }
+    .bub { animation: bub 1.3s ease-in infinite; }
+    .b2 { animation-delay: -0.4s; } .b3 { animation-delay: -0.8s; } .b4 { animation-delay: -1.1s; }
+    @keyframes bub { 0% { opacity: 0; transform: translateY(5px); } 40% { opacity: 0.95; } 100% { opacity: 0; transform: translateY(-9px); } }
+    .flame { transform-origin: 226px 213px; animation: flame 0.42s ease-in-out infinite alternate; }
+    @keyframes flame { to { transform: scaleY(0.8); } }
+    .lift { animation: lift 2.6s ease-in-out infinite; }
+    @keyframes lift { 50% { transform: translateY(-15px); } }
+    .rays { animation: spin 26s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .pan { transform-origin: 160px 130px; animation: pan 1.1s ease-in-out infinite; }
+    @keyframes pan { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(4deg) translateY(-9px); } }
+    .burst { transform-origin: 398px 96px; animation: spin 14s linear infinite reverse; }
+    .buy { transform-origin: 160px 193px; animation: buy 0.9s ease-in-out infinite; }
+    @keyframes buy { 50% { transform: scale(1.08); } }
+    .sc.on .pop { animation: pop 0.42s cubic-bezier(0.3, 1.7, 0.5, 1) both; }
+    .p1 { transform-origin: 132px 88px; } .p2 { transform-origin: 240px 88px; animation-delay: 0.12s !important; } .p3 { transform-origin: 348px 88px; animation-delay: 0.24s !important; }
+    @keyframes pop { from { transform: scale(0); } }
+    .sc.on .slide { animation: slide 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.1) both; }
+    @keyframes slide { from { transform: translateX(160px); opacity: 0; } }
+    .sc.on .credits { animation: credits 2.6s linear both; }
+    @keyframes credits { from { transform: translateY(40px); } to { transform: translateY(-4px); } }
 
-    section { padding: 46px 0 0; }
-    section > h2 { margin: 0 0 6px; font-size: 1.4rem; }
-    section > p.sub { margin: 0 0 20px; color: var(--ink2); }
-    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-    .card { padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
-    .card h3 { margin: 0 0 6px; font-size: 1rem; }
-    .card p { margin: 0; color: var(--ink2); font-size: 0.92rem; }
-    .dots { display: flex; gap: 5px; margin-bottom: 12px; }
-    .dots i { width: 22px; height: 6px; border-radius: 3px; }
+    .shade { position: absolute; right: 0; bottom: 0; left: 0; height: 120px; background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.8)); pointer-events: none; }
+    .pctl { position: absolute; right: 16px; bottom: 9px; left: 16px; color: #fff; }
+    .pbar { position: relative; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.34); }
+    .pbar i { position: absolute; top: 0; bottom: 0; transition: opacity 0.24s; }
+    .pbar .played { left: 0; width: 0; border-radius: 3px 0 0 3px; background: rgba(255, 255, 255, 0.62); }
+    .pbar .seg { border-radius: 1px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
+    .player.off .seg { opacity: 0; }
+    .pbar .head { top: 50%; bottom: auto; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #fff; }
+    .pbar input { position: absolute; top: -12px; left: -8px; width: calc(100% + 16px); height: 30px; margin: 0; opacity: 0; cursor: pointer; }
+    .pbar:focus-within:has(:focus-visible) .head { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .prow { display: flex; align-items: center; gap: 13px; height: 40px; margin-top: 5px; font-size: 14px; font-variant-numeric: tabular-nums; }
+    .prow button { display: grid; place-items: center; width: 34px; height: 34px; margin-left: -7px; padding: 0; border: 0; border-radius: 8px; background: none; color: #fff; cursor: pointer; }
+    .prow button:hover { background: rgba(255, 255, 255, 0.16); }
+    .prow svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .net { color: #8be39b; font-size: 0.92em; transition: opacity 0.24s; }
+    .ours { display: flex; gap: 13px; margin-left: auto; transition: opacity 0.24s; }
+    .player.off .net, .player.off .ours { opacity: 0; }
+    .theirs { width: 16px; height: 16px; border-radius: 5px; background: rgba(255, 255, 255, 0.3); }
+    .pnote { position: absolute; right: 14px; bottom: 74px; display: flex; align-items: center; gap: 14px; max-width: calc(100% - 28px); padding: 9px 10px 9px 0; overflow: hidden; border-radius: 11px; background: rgba(18, 20, 22, 0.96); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 8px 26px rgba(0, 0, 0, 0.4); color: #f1f2f4; font-size: 14px; line-height: 1.35; animation: note 0.2s ease-out; }
+    @keyframes note { from { opacity: 0; transform: translateY(8px); } }
+    .pnote::before { align-self: stretch; width: 4px; margin: -9px 0; background: var(--c); content: ""; }
+    .pnote b { display: block; font-weight: 650; }
+    .pnote small { color: var(--ink3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+    .pnote button { min-height: 32px; padding: 0 13px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+    .pnote button:hover { background: rgba(255, 255, 255, 0.24); }
+    .pnote button.go { background: #3f95f2; color: #06101c; }
+    .pnote button.go:hover { background: #84baf6; }
 
-    .tabs { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-    .tabs button {
-      padding: 7px 16px;
-      border: 0;
-      border-radius: 9px;
-      background: transparent;
-      color: var(--ink2);
-      font: inherit;
-      font-weight: 600;
-      font-size: 0.92rem;
-      cursor: pointer;
-    }
-    .tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
-    .how { display: none; margin-top: 16px; }
+    .under { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 18px; }
+    .try { display: flex; align-items: center; gap: 13px; cursor: pointer; }
+    .try small { display: block; color: var(--ink3); font-size: 13.5px; line-height: 1.35; }
+    .try b { font-weight: 600; line-height: 1.35; }
+    .switch { position: relative; flex: none; width: 46px; height: 27px; }
+    .switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    .switch span { display: block; height: 100%; border-radius: 99px; background: var(--line2); pointer-events: none; transition: background-color 0.16s; }
+    .switch span::after { position: absolute; top: 3px; left: 3px; width: 21px; height: 21px; border-radius: 50%; background: #fff; content: ""; transition: transform 0.16s; }
+    .switch input:checked + span { background: var(--accent); }
+    .switch input:checked + span::after { transform: translateX(19px); }
+    .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .count { text-align: right; line-height: 1.2; }
+    .count small { display: block; margin-bottom: 1px; color: var(--ink2); font-size: 13.5px; }
+    .count b { font-size: 33px; font-weight: 650; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+
+    /* Below the stage. */
+    section.sec { margin-top: 92px; }
+    h2 { font-size: 31px; font-weight: 650; letter-spacing: -0.018em; line-height: 1.25; }
+    .sub { margin-top: 7px; color: var(--ink2); text-wrap: pretty; }
+    .install { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 34px 5px; margin-top: 34px; }
+    .opt { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding: 26px 34px 0 0; }
+    .opt::before { position: absolute; top: 0; right: 0; left: 0; height: 3px; border-radius: 1.5px; background: var(--track); content: ""; }
+    .opt h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 11px; font-size: 21px; font-weight: 650; }
+    .opt p { flex: 1; margin: 7px 0 18px; color: var(--ink2); font-size: 15px; text-wrap: pretty; }
+    .yours, .opt .state { display: none; }
+    .opt.mine { order: -1; }
+    .opt.mine::before { background: var(--accent); }
+    .opt.mine::after { position: absolute; top: -4.5px; left: 26px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--page); content: ""; }
+    .opt.mine .yours { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 7px; background: var(--accent-wash); color: var(--accent-ink); font-size: 13px; font-weight: 550; }
+    .opt:not(.mine) .btn.primary { border-color: var(--line2); background: none; color: var(--ink); }
+    .opt:not(.mine) .btn.primary:hover { border-color: var(--ink3); }
+    html:not([data-known]) .opt .btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); }
+    .opt.waiting .state { display: block; margin: -6px 0 12px; color: var(--warn-ink); font-size: 14px; }
+    .opt.waiting .btn.primary { border-color: var(--line2); background: none; color: var(--ink); }
+    .more { margin-top: 11px; font-size: 14px; }
+    .more a { color: var(--ink2); text-underline-offset: 3px; }
+    .more a:hover { color: var(--ink); }
+
+    /* What it does, three small stages. */
+    .does { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 28px; margin-top: 32px; }
+    .does h3 { margin-top: 18px; font-size: 19px; font-weight: 650; }
+    .does p { margin-top: 5px; color: var(--ink2); font-size: 15px; text-wrap: pretty; }
+    .scene { position: relative; height: 218px; padding: 20px 22px; overflow: hidden; border-radius: 18px; background: var(--stage); color: var(--ink); font-size: 13.5px; }
+
+    .lanes { display: grid; gap: 0; }
+    .lane { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, 36px); align-items: center; height: 36px; margin: 0; padding: 0; border: 0; }
+    .lane::before { position: absolute; top: 50%; right: 18px; width: 108px; height: 3px; margin-top: -1.5px; border-radius: 2px; background: var(--track); content: ""; }
+    .lane > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lane label { position: relative; display: grid; place-items: center; height: 36px; cursor: pointer; }
+    .lane input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    .lane label i { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--line2); pointer-events: none; transition: transform 0.14s; }
+    .lane label:hover i { transform: scale(1.8); }
+    .lane .dot { position: absolute; top: 50%; right: calc((3 - var(--at)) * 36px + 9px); width: 18px; height: 18px; margin-top: -9px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 4px #16191c, inset 0 0 0 1px rgba(255, 255, 255, 0.28); pointer-events: none; transition: right 0.22s cubic-bezier(0.3, 0.9, 0.3, 1); }
+    .lane.left .dot { background: #16191c; box-shadow: 0 0 0 4px #16191c, inset 0 0 0 3px var(--line2); }
+    .lane:has(:focus-visible) .dot { outline: 2px solid var(--accent); outline-offset: 5px; }
+    .says { margin-top: 9px; padding-top: 11px; border-top: 1px solid var(--line); color: var(--ink2); }
+    .says b { color: var(--ink); font-weight: 600; }
+
+    .marking { position: absolute; top: 88px; right: 22px; left: 22px; height: 12px; border-radius: 6px; background: var(--track); }
+    .marking > * { position: absolute; }
+    .marking .band { top: 0; bottom: 0; left: 30%; width: 34%; border-radius: 2px; background: repeating-linear-gradient(-45deg, #00d400 0 6px, #00a800 6px 12px); transform-origin: 0 50%; animation: band 7s linear infinite; }
+    @keyframes band { 0%, 14% { transform: scaleX(0); } 44%, 93% { transform: scaleX(1); opacity: 1; } 97%, 100% { transform: scaleX(1); opacity: 0; } }
+    .marking .done { top: 0; bottom: 0; left: 30%; width: 34%; border-radius: 2px; background: #00d400; animation: done 7s linear infinite; }
+    @keyframes done { 0%, 56% { opacity: 0; } 58%, 93% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    .marking .run { top: -5px; left: 0; width: 100%; animation: run 7s linear infinite; }
+    .marking .run::before { position: absolute; left: -11px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.16); content: ""; }
+    @keyframes run { 0% { transform: translateX(15%); } 14% { transform: translateX(30%); } 44%, 58% { transform: translateX(64%); } 93%, 100% { transform: translateX(100%); } }
+    .marking .from, .marking .to { top: 24px; color: var(--ink3); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .marking .from { left: 30%; animation: from 7s linear infinite; }
+    .marking .to { left: 64%; animation: to 7s linear infinite; }
+    .marking .from, .marking .to { margin-left: -13px; }
+    @keyframes from { 0%, 13% { opacity: 0; } 15%, 93% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    @keyframes to { 0%, 43% { opacity: 0; } 45%, 93% { opacity: 1; } 97%, 100% { opacity: 0; } }
+    .sent { position: absolute; top: 24px; left: 22px; display: flex; align-items: center; gap: 9px; padding: 7px 12px; border-radius: 9px; background: #fff; color: #131517; font-size: 14px; font-weight: 600; animation: sent 7s ease-out infinite; }
+    .sent i { width: 9px; height: 9px; border-radius: 50%; background: #00d400; }
+    @keyframes sent { 0%, 56% { opacity: 0; transform: translateY(8px); } 60%, 93% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; transform: none; } }
+    .steps3 { position: absolute; right: 22px; bottom: 20px; left: 22px; display: flex; gap: 7px; }
+    .steps3 span { flex: 1; padding: 9px 4px; border-radius: 9px; background: rgba(255, 255, 255, 0.08); color: var(--ink2); font-size: 13px; line-height: 1.3; text-align: center; animation: third 7s linear infinite; }
+    .steps3 span.b { animation-name: second; }
+    .steps3 span.a { animation-name: first; }
+    @keyframes first { 0%, 14% { background: #fff; color: #131517; } 15%, 100% { background: rgba(255, 255, 255, 0.08); color: #b6bcc3; } }
+    @keyframes second { 0%, 14% { background: rgba(255, 255, 255, 0.08); color: #b6bcc3; } 15%, 56% { background: #fff; color: #131517; } 57%, 100% { background: rgba(255, 255, 255, 0.08); color: #b6bcc3; } }
+    @keyframes third { 0%, 56% { background: rgba(255, 255, 255, 0.08); color: #b6bcc3; } 57%, 93% { background: #1fb85c; color: #04120a; } 97%, 100% { background: rgba(255, 255, 255, 0.08); color: #b6bcc3; } }
+
+    .hash { font-family: var(--mono); }
+    .hash p { margin: 0; color: var(--ink3); font: 13.5px/1.5 var(--sans); }
+    .hash .id { color: var(--ink); font-size: 19px; font-weight: 600; }
+    .hash .long { margin-top: 1px; overflow: hidden; color: #878e96; font-size: 14px; white-space: nowrap; -webkit-mask-image: linear-gradient(90deg, #000 82%, transparent); mask-image: linear-gradient(90deg, #000 82%, transparent); }
+    .hash .long b { margin-right: 1px; padding: 2px 5px; border-radius: 5px; background: var(--accent); color: var(--on-accent); }
+    .hash .id + p { margin-top: 13px; }
+    .wire { position: absolute; right: 22px; bottom: 24px; left: 22px; display: flex; align-items: center; justify-content: space-between; }
+    .wire::before { position: absolute; top: 50%; right: 44px; left: 16px; height: 2px; margin-top: -1px; background: linear-gradient(90deg, transparent, var(--line2)); content: ""; }
+    .wire .bit { position: relative; z-index: 1; padding: 5px 11px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 700; }
+    .wire .bit { animation: bit 5s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+    @keyframes bit { 0%, 12% { left: 0; opacity: 0; } 18% { left: 0; opacity: 1; } 62%, 88% { left: calc(100% - 124px); opacity: 1; } 95%, 100% { left: calc(100% - 124px); opacity: 0; } }
+    .wire .node { position: relative; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 13px; background: #fff; }
+    .wire .node img { width: 36px; height: 36px; border-radius: 9px; }
+
+    /* Installing by hand. */
+    .by-hand { display: grid; grid-template-columns: minmax(0, 264px) minmax(0, 1fr); gap: 26px 56px; }
+    .tabs { display: inline-flex; gap: 3px; margin-top: 22px; padding: 4px; border-radius: 12px; background: var(--tint); }
+    .tabs button { padding: 7px 17px; border: 0; border-radius: 9px; background: none; color: var(--ink2); font-size: 15px; font-weight: 550; cursor: pointer; }
+    .tabs button[aria-selected="true"] { background: var(--page); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16); color: var(--ink); }
+    .how { display: none; }
     .how.on { display: block; }
-    .get { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 8px; }
-    .get .file { color: var(--ink3); font-size: 0.86rem; }
-    ol.steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; counter-reset: step; }
-    ol.steps li { counter-increment: step; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
-    ol.steps li h3 { display: flex; align-items: center; gap: 9px; margin: 0 0 6px; font-size: 0.98rem; }
-    ol.steps li h3::before {
-      content: counter(step);
-      flex: none;
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      background: var(--accent);
-      color: #fff;
-      font-size: 0.82rem;
-      line-height: 24px;
-      text-align: center;
-    }
-    ol.steps li p { margin: 0 0 12px; color: var(--ink2); font-size: 0.92rem; }
-    /* Small drawings of what the browser shows at each step. */
-    .mock {
-      padding: 12px;
-      border: 1px solid var(--line);
-      border-radius: 11px;
-      background: var(--bg);
-      font-size: 0.8rem;
-      color: var(--ink2);
-      overflow: hidden;
-    }
-    .mock .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .mock .url { flex: 1; min-width: 150px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .mock .switch { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); white-space: nowrap; }
-    .mock .switch i { position: relative; width: 30px; height: 17px; border-radius: 999px; background: var(--accent); }
-    .mock .switch i::after { content: ""; position: absolute; top: 2px; right: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; }
-    .mock .chip { padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); white-space: nowrap; }
-    .mock .chip.hot { border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 3px var(--accent-wash); font-weight: 600; }
-    .mock .folder { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-    .mock .ico { flex: none; width: 34px; height: 24px; margin-top: 5px; border-radius: 0 5px 5px 5px; background: #e0a100; position: relative; }
-    .mock .ico::before { content: ""; position: absolute; left: 0; top: -5px; width: 15px; height: 6px; border-radius: 4px 4px 0 0; background: #e0a100; }
-    .mock .zip { flex: none; width: 24px; height: 30px; border-radius: 4px; border: 1.5px solid var(--ink3); background: repeating-linear-gradient(180deg, var(--ink3) 0 2px, transparent 2px 5px) 50% 0 / 4px 100% no-repeat; }
-    .mock .arrow { color: var(--ink3); font-size: 1.1rem; }
-    .mock .tile { flex: none; width: 24px; height: 24px; border-radius: 6px; background: url(assets/icon-128.png) center / 132% no-repeat; }
-    .tip { margin: 14px 0 0; padding: 11px 15px; border-radius: 12px; background: var(--warn-wash); color: var(--warn-ink); font-size: 0.9rem; }
+    .get { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+    .file { color: var(--ink3); font-size: 14px; }
+    .get.flash .btn.primary { animation: flash 0.7s ease-out 2; }
+    @keyframes flash { 30% { box-shadow: 0 0 0 7px var(--accent-wash); transform: scale(1.04); } }
+    .steps { margin: 26px 0 0; padding: 0; list-style: none; counter-reset: step; }
+    .steps li { display: grid; grid-template-columns: 30px minmax(0, 1fr) minmax(0, 344px); gap: 4px 18px; align-items: center; padding: 20px 0; border-top: 1px solid var(--line); counter-increment: step; }
+    .steps li::before { align-self: start; color: var(--ink3); font-size: 27px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; font-variant-numeric: tabular-nums; content: counter(step); }
+    .steps h3 { font-size: 17px; font-weight: 650; }
+    .steps p { margin-top: 3px; color: var(--ink2); font-size: 15px; text-wrap: pretty; }
+    .mock { padding: 13px 14px; border-radius: 12px; background: var(--tint); color: var(--ink2); font-size: 13.5px; }
+    .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .bar.tight { flex-wrap: nowrap; white-space: nowrap; }
+    .url { flex: 1; min-width: 0; padding: 5px 12px; overflow: hidden; border-radius: 99px; background: var(--page); color: var(--ink); font-family: var(--mono); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+    .chip { padding: 4px 9px; border-radius: 8px; background: var(--page); white-space: nowrap; }
+    .chip.hot { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+    .flip { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); white-space: nowrap; }
+    .flip i { position: relative; width: 32px; height: 19px; border-radius: 99px; background: var(--accent); }
+    .flip i::after { position: absolute; top: 2.5px; right: 2.5px; width: 14px; height: 14px; border-radius: 50%; background: #fff; content: ""; }
+    .zip, .dir { flex: none; width: 22px; height: 26px; border-radius: 5px; }
+    .zip { border: 1.5px solid var(--ink3); background: repeating-linear-gradient(var(--ink3) 0 2px, transparent 2px 4px) 50% 0 / 5px 15px no-repeat; }
+    .dir { position: relative; width: 29px; height: 21px; margin-top: 3px; border-radius: 0 4px 4px 4px; background: #e79f00; }
+    .dir::before { position: absolute; top: -4px; left: 0; width: 13px; height: 6px; border-radius: 3px 3px 0 0; background: #c98900; content: ""; }
+    .tip { margin-top: 4px; padding: 14px 17px; border-radius: 12px; background: var(--warn-wash); color: var(--warn-ink); font-size: 14.5px; text-wrap: pretty; }
+    .tip code { background: rgba(125, 82, 0, 0.12); }
+    .check { margin-top: 18px; color: var(--ink3); font-size: 14px; }
 
-    footer { margin: 54px 0 0; padding: 22px 0 40px; border-top: 1px solid var(--line); color: var(--ink3); font-size: 0.88rem; }
-    footer .row { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 8px; }
+    footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 40px; margin-top: 96px; padding: 26px 0 60px; border-top: 1px solid var(--line); color: var(--ink3); font-size: 14px; }
+    footer .row { display: flex; flex-wrap: wrap; gap: 6px 22px; }
     footer a { color: var(--ink2); text-decoration: none; }
-    footer a:hover { color: var(--ink); text-decoration: underline; }
+    footer a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 
-    @media (max-width: 760px) {
-      .install, .cards { grid-template-columns: 1fr; }
-      ol.steps { grid-template-columns: 1fr; }
-      header a.plain { display: none; }
+    @media (max-width: 1060px) {
+      .top-in { flex-wrap: wrap; gap: 0 20px; padding-top: 12px; }
+      .nav { flex: 1 1 100%; order: 3; max-width: none; }
+      .nav-item { min-height: 46px; }
+      .nav-head { top: 30.5px; }
+      html { scroll-padding-top: 118px; }
+      .stage { grid-template-columns: minmax(0, 1fr); padding-top: 34px; }
+      h1 { font-size: clamp(31px, 6vw, 46px); }
+      .by-hand { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 860px) {
+      .install, .does { grid-template-columns: minmax(0, 1fr); }
+      .opt { padding-right: 0; }
+      .steps li { grid-template-columns: 34px minmax(0, 1fr); }
+      .steps .mock { grid-column: 2; margin-top: 10px; }
+      section.sec { margin-top: 70px; }
+    }
+    @media (max-width: 560px) {
+      .links a[href*="privacy"] { display: none; }
+      .links { gap: 14px; }
+      .stage { border-radius: 18px; }
+      .nav-item { padding: 0 6px; font-size: 13.5px; }
+      .pctl { right: 11px; bottom: 4px; left: 11px; }
+      .pnote { right: 9px; bottom: 56px; gap: 9px; padding: 5px 6px 5px 0; font-size: 12.5px; }
+      .pnote::before { margin: -5px 0; }
+      .pnote small { display: none; }
+      .pnote button { min-height: 27px; padding: 0 10px; font-size: 12.5px; }
+      .shade { height: 84px; }
+      .theirs { display: none; }
+      .count { text-align: left; }
+      .bar.tight { flex-wrap: wrap; }
+      h2 { font-size: 26px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .film *, .pnote, .get.flash .btn.primary { animation: none !important; }
+      .marking *, .sent, .steps3 span, .wire .bit { animation: none !important; }
+      .marking .run { transform: translateX(64%); }
+      .marking .band { opacity: 0; }
+      .wire .bit { left: calc(100% - 124px); }
     }
   </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <img src="assets/icon-128.png" alt="">
-    <span class="name">bsb-mesh</span>
-    <span class="gap"></span>
-    <a class="plain" href="#manual"><span class="zh">离线安装</span><span class="en">Manual install</span></a>
-    <a class="plain" href="./privacy.html"><span class="zh">隐私政策</span><span class="en">Privacy</span></a>
-    <a class="plain" href="https://github.com/MUMU-DADA/bsb-mesh-extension" rel="noopener">GitHub</a>
-    <button class="lang" id="lang" type="button" aria-label="Language / 语言">English</button>
-  </header>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#top"><img src="assets/icon-128.png" alt="">bsb-mesh</a>
+    <nav class="nav" id="nav" aria-label="bsb-mesh">
+      <a class="nav-item" href="#top"><span class="zh">看效果</span><span class="en">See it work</span></a>
+      <a class="nav-item" href="#install"><span class="zh">安装</span><span class="en">Install</span></a>
+      <a class="nav-item" href="#after"><span class="zh">装上之后</span><span class="en">Once installed</span></a>
+      <a class="nav-item" href="#manual"><span class="zh">离线安装</span><span class="en">Manual install</span></a>
+      <i class="nav-head" aria-hidden="true"></i>
+    </nav>
+    <div class="links">
+      <a href="./privacy.html"><span class="zh">隐私政策</span><span class="en">Privacy</span></a>
+      <a href="https://github.com/MUMU-DADA/bsb-mesh-extension" rel="noopener">GitHub</a>
+      <button class="lang" id="lang" type="button" aria-label="Language / 语言">English</button>
+    </div>
+  </div>
+</header>
 
-  <div class="hero">
-    <h1>
-      <span class="zh">跳过 B 站和 YouTube 视频里的赞助广告</span>
-      <span class="en">Skip the sponsor reads inside Bilibili and YouTube videos</span>
-    </h1>
-    <p class="lead">
-      <span class="zh">哪一段是广告、片头、废话，由看过的人一起标出来；你看的时候自动跳过。免费、开源，不用注册，数据放在一个没有中心服务器的网络上。</span>
-      <span class="en">People who watched a video mark its sponsor reads, intros and filler; when you watch it, they are skipped. Free, open source, no account, and the data lives on a network without a central server.</span>
-    </p>
+<main class="wrap">
+  <section class="stage" id="top">
+    <div>
+      <h1>
+        <span class="zh"><span class="w">B 站和 YouTube</span> <span class="w">视频里的</span><span class="w">赞助广告，</span><span class="w">自动跳过</span></span>
+        <span class="en">Skip the sponsor reads inside Bilibili and YouTube videos</span>
+      </h1>
+      <p class="lead">
+        <span class="zh">哪一段是广告、片头、废话，由看过的人一起标出来。免费、开源，不用注册，数据放在一个没有中心服务器的网络上。</span>
+        <span class="en">People who watched a video mark its sponsor reads, intros and filler. Free, open source, no account, and the data lives on a network without a central server.</span>
+      </p>
+      <div class="cta">
+        <a class="btn primary large" id="go" href="#install"><span class="zh">选你的浏览器安装</span><span class="en">Pick your browser</span></a>
+        <a id="others" href="#install" hidden><span class="zh">其他浏览器</span><span class="en">Other browsers</span></a>
+      </div>
+      <p class="note-mobile">
+        <span class="zh">这是给电脑上的浏览器用的扩展。请在电脑上用 Chrome、Edge 或 Firefox 打开这个页面。</span>
+        <span class="en">This is an extension for desktop browsers. Please open this page in Chrome, Edge or Firefox on a computer.</span>
+      </p>
+    </div>
 
-    <div class="install" id="install">
+    <div class="show">
+      <div class="player still" id="player">
+        <svg class="film" viewBox="0 0 480 270" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs><linearGradient id="f-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#173f4d"/><stop offset="1" stop-color="#2f7076"/></linearGradient><linearGradient id="f-light" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffdf9a" stop-opacity=".5"/><stop offset="1" stop-color="#ffdf9a" stop-opacity=".05"/></linearGradient><linearGradient id="f-soup" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f2b04c"/><stop offset="1" stop-color="#d98428"/></linearGradient><clipPath id="f-bowl"><path d="M112 150c4 62 52 96 128 96s124-34 128-96z"/></clipPath><clipPath id="f-in"><ellipse cx="240" cy="150" rx="118" ry="30"/></clipPath></defs>
+        <rect width="480" height="270" fill="url(#f-wall)"/><path d="M0 62h118v7H0zM392 92h88v7h-88z" fill="#123440"/><path d="M14 30h20v32H14zM42 20h15v42H42zM66 36h24v26H66zM404 62h22v30h-22zM434 52h13v40h-13z" fill="#1d5160"/><path d="M14 30h20v7H14zM66 36h24v6H66zM404 62h22v7h-22z" fill="#2a6573"/>
+        <path d="M214 44h52l108 170H106z" fill="url(#f-light)"/><path d="M239 0h2v26h-2z" fill="#0c242d"/><path d="M210 46c2-14 14-22 30-22s28 8 30 22z" fill="#e4552f"/><path d="M250 25c11 3 18 10 20 21h-14c0-9-2-16-6-21z" fill="#bd4022"/><path d="M0 206h480v64H0z" fill="#a85c34"/><path d="M0 206h480v7H0z" fill="#c9774a"/>
+        <g class="sc" data-sc="prep"><ellipse cx="244" cy="234" rx="164" ry="11" fill="#7c3f22"/><rect x="92" y="206" width="300" height="21" rx="7" fill="#dba468"/><path d="M92 217h300v3a7 7 0 0 1-7 7H99a7 7 0 0 1-7-7z" fill="#b97f45"/>
+        <g fill="#6cba4f"><ellipse cx="118" cy="202" rx="8" ry="5"/><ellipse cx="137" cy="204" rx="8" ry="5"/><ellipse cx="129" cy="196" rx="8" ry="5"/><ellipse cx="152" cy="201" rx="8" ry="5"/></g><g fill="#e6f5d8"><ellipse cx="118" cy="202" rx="3.4" ry="2"/><ellipse cx="137" cy="204" rx="3.4" ry="2"/><ellipse cx="129" cy="196" rx="3.4" ry="2"/><ellipse cx="152" cy="201" rx="3.4" ry="2"/></g>
+        <path d="M184 190h90v16h-90a5 8 0 0 1 0-16z" fill="#4f9a3e"/><path d="M262 190h22c10 0 18 3 24 8-6 5-14 8-24 8h-22z" fill="#eef6e4"/><path d="M188 198h76" stroke="#3b7d2e" stroke-width="2"/>
+        <g class="knife"><path d="M166 112h24v80h-24c-7-24-7-54 0-80z" fill="#e4ecef"/><path d="M184 112h6v80h-6z" fill="#b9c6cc"/><rect x="167" y="66" width="23" height="50" rx="9" fill="#5b2f1b"/><circle cx="178" cy="80" r="2.4" fill="#c9774a"/><circle cx="178" cy="98" r="2.4" fill="#c9774a"/></g>
+        <path d="M324 170h68c0 22-13 36-34 36s-34-14-34-36z" fill="#f6efe3"/><path d="M326 182h64l-3 9h-58z" fill="#d8432c"/><ellipse cx="358" cy="170" rx="34" ry="8" fill="#fffaf1"/><ellipse cx="347" cy="163" rx="12" ry="14" fill="#fbe3c4"/><ellipse cx="369" cy="164" rx="12" ry="13" fill="#f0cda0"/><path d="M324 170a34 8 0 0 0 68 0c0 5-15 9-34 9s-34-4-34-9z" fill="#fffaf1"/></g>
+        <g class="sc" data-sc="pot"><ellipse cx="244" cy="240" rx="140" ry="10" fill="#7c3f22"/><rect x="126" y="212" width="228" height="25" rx="7" fill="#1f3038"/><rect x="126" y="212" width="228" height="7" rx="3.5" fill="#36535f"/><circle cx="336" cy="228" r="4" fill="#e4552f"/>
+        <g class="flame"><path d="M172 213c-9-9 3-13 1-20 10 5 15 13 9 20zM206 213c-9-11 5-15 2-24 12 7 16 16 9 24zM243 213c-9-11 5-15 2-24 12 7 16 16 9 24zM280 213c-9-9 3-13 1-20 10 5 15 13 9 20z" fill="#ff9f1c"/><path d="M211 213c-5-6 3-8 1-13 7 4 9 9 5 13zM248 213c-5-6 3-8 1-13 7 4 9 9 5 13z" fill="#ffe08a"/></g>
+        <path d="M96 122h40v13h-40a6 6 0 0 1 0-13zM344 122h40a6 6 0 0 1 0 13h-40z" fill="#43545d"/><path d="M134 106h212v64c0 17-10 27-27 27H161c-17 0-27-10-27-27z" fill="#8ea2ab"/><path d="M296 106h50v64c0 17-10 27-27 27h-29c12-26 14-60 6-91z" fill="#22323a" opacity=".22"/>
+        <ellipse cx="240" cy="106" rx="106" ry="21" fill="#b9c9d0"/><ellipse cx="240" cy="107" rx="95" ry="15" fill="#dfeff3"/>
+        <g fill="none" stroke="#ffe0a1" stroke-width="5" stroke-linecap="round"><path d="M166 108c18-9 30 6 48-2s30-8 46 0 28 5 46-2M184 115c18-7 32 3 48-2s28-4 44 1"/></g>
+        <g fill="#fff"><circle class="bub" cx="188" cy="106" r="5"/><circle class="bub b2" cx="226" cy="112" r="4"/><circle class="bub b3" cx="262" cy="104" r="5.5"/><circle class="bub b4" cx="298" cy="110" r="4"/></g><g class="steam" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" opacity=".34"><path d="M204 86c-10-14 10-20 0-36"/><path d="M242 80c-10-16 10-22 0-40"/><path d="M280 86c-10-14 10-20 0-36"/></g></g>
+        <g class="sc on" data-sc="bowl"><ellipse cx="252" cy="244" rx="150" ry="15" fill="#7c3f22"/>
+        <path d="M150 128l20-62h44l8 62z" fill="#1c3b2c"/><path d="M196 66h18l8 62h-20z" fill="#142c21"/>
+        <path d="M330 44 268 146M352 52 282 150" stroke="#5b2f1b" stroke-width="7" stroke-linecap="round"/><path d="M330 44 268 146" stroke="#7c4529" stroke-width="2.5" stroke-linecap="round"/>
+        <g clip-path="url(#f-bowl)"><path d="M100 146h280v110H100z" fill="#f6efe3"/><path d="M100 176h280v26H100z" fill="#d8432c"/><path d="M286 140h100v110H266c18-30 24-66 20-110z" fill="#2b1a12" opacity=".14"/></g>
+        <path d="M200 240h80l-6 12h-68z" fill="#d9cfbf"/><ellipse cx="240" cy="150" rx="130" ry="36" fill="#fffaf1"/><ellipse cx="240" cy="151" rx="118" ry="30" fill="url(#f-soup)"/>
+        <g clip-path="url(#f-in)" fill="none" stroke-linecap="round"><path d="M122 158c24-18 44 10 70-6s40-16 62-2 40 12 62-4 32-8 46 2M130 172c26-14 50 8 78-6s50-6 74 4 44 2 66-10M150 142c22-10 38 6 60-4s42-10 62-2" stroke="#c97a22" stroke-width="9"/><path d="M122 156c24-18 44 10 70-6s40-16 62-2 40 12 62-4 32-8 46 2M130 170c26-14 50 8 78-6s50-6 74 4 44 2 66-10M150 140c22-10 38 6 60-4s42-10 62-2" stroke="#ffe0a1" stroke-width="5.5"/></g>
+        <ellipse cx="296" cy="150" rx="29" ry="15" fill="#fffdf8"/><ellipse cx="296" cy="149" rx="14" ry="7.6" fill="#ff9f1c"/><ellipse cx="292" cy="147" rx="5" ry="2.4" fill="#ffc766"/>
+        <ellipse cx="180" cy="156" rx="21" ry="10.5" fill="#fffdf8"/><path d="M170 156c0-6 20-6 20 0s-14 6-14 1 8-3 8 0" fill="none" stroke="#f2608f" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M228 142h8v4h-8zM244 166h7v4h-7zM214 170h7v4h-7zM262 138h6v4h-6zM232 158h6v4h-6z" fill="#4f9a3e"/><g class="steam" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" opacity=".34"><path d="M206 118c-10-14 10-20 0-36"/><path d="M244 112c-10-16 10-22 0-40"/><path d="M282 118c-10-14 10-20 0-36"/></g></g>
+        <g class="sc" data-sc="eat"><ellipse cx="252" cy="244" rx="150" ry="15" fill="#7c3f22"/>
+        <path d="M150 128l20-62h44l8 62z" fill="#1c3b2c"/><path d="M196 66h18l8 62h-20z" fill="#142c21"/>
+        <g clip-path="url(#f-bowl)"><path d="M100 146h280v110H100z" fill="#f6efe3"/><path d="M100 176h280v26H100z" fill="#d8432c"/><path d="M286 140h100v110H266c18-30 24-66 20-110z" fill="#2b1a12" opacity=".14"/></g>
+        <path d="M200 240h80l-6 12h-68z" fill="#d9cfbf"/><ellipse cx="240" cy="150" rx="130" ry="36" fill="#fffaf1"/><ellipse cx="240" cy="151" rx="118" ry="30" fill="url(#f-soup)"/>
+        <g clip-path="url(#f-in)" fill="none" stroke-linecap="round"><path d="M122 158c24-18 44 10 70-6s40-16 62-2 40 12 62-4 32-8 46 2M130 172c26-14 50 8 78-6s50-6 74 4 44 2 66-10M150 142c22-10 38 6 60-4s42-10 62-2" stroke="#c97a22" stroke-width="9"/><path d="M122 156c24-18 44 10 70-6s40-16 62-2 40 12 62-4 32-8 46 2M130 170c26-14 50 8 78-6s50-6 74 4 44 2 66-10M150 140c22-10 38 6 60-4s42-10 62-2" stroke="#ffe0a1" stroke-width="5.5"/></g>
+        <ellipse cx="296" cy="150" rx="29" ry="15" fill="#fffdf8"/><ellipse cx="296" cy="149" rx="14" ry="7.6" fill="#ff9f1c"/><ellipse cx="292" cy="147" rx="5" ry="2.4" fill="#ffc766"/>
+        <ellipse cx="180" cy="156" rx="21" ry="10.5" fill="#fffdf8"/><path d="M170 156c0-6 20-6 20 0s-14 6-14 1 8-3 8 0" fill="none" stroke="#f2608f" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M228 142h8v4h-8zM244 166h7v4h-7zM214 170h7v4h-7zM262 138h6v4h-6zM232 158h6v4h-6z" fill="#4f9a3e"/><g class="lift"><g fill="none" stroke-linecap="round"><path d="M222 82c-6 24 7 40-1 70M233 80c6 24-7 42 1 74M244 80c-6 24 7 42 0 74M255 81c6 22-6 40 2 72" stroke="#c97a22" stroke-width="8"/><path d="M221 80c-6 24 7 40-1 70M232 78c6 24-7 42 1 74M243 78c-6 24 7 42 0 74M254 79c6 22-6 40 2 72" stroke="#ffe0a1" stroke-width="5"/></g>
+        <path d="M392 6 206 86M404 24 212 96" stroke="#5b2f1b" stroke-width="8" stroke-linecap="round"/><path d="M392 5 206 85" stroke="#8a5233" stroke-width="3" stroke-linecap="round"/></g></g>
+        <g class="sc" data-sc="intro"><rect width="480" height="270" fill="#d8432c"/><path class="rays" style="transform-origin:240px 80px" d="M240 80L660 80L649 173zM240 80L618 262L568 342zM240 80L502 408L422 458zM240 80L333 489L240 500zM240 80L147 489L58 458zM240 80L-22 408L-88 342zM240 80L-138 262L-169 173zM240 80L-180 80L-169 -13zM240 80L-138 -102L-88 -182zM240 80L-22 -248L58 -298zM240 80L147 -329L240 -340zM240 80L333 -329L422 -298zM240 80L502 -248L568 -182zM240 80L618 -102L649 -13z" fill="#e4664b"/><circle cx="240" cy="78" r="54" fill="#fffaf1"/><path d="M202 78h76c0 23-15 36-38 36s-38-13-38-36z" fill="#d8432c"/><path d="M208 78c4-9 11-9 16-4 5-8 13-8 17-1 5-7 14-6 17 2 5-4 11-2 14 3z" fill="#ffc766"/><path d="M262 44 246 74M273 48 254 75" stroke="#5b2f1b" stroke-width="5" stroke-linecap="round"/><g class="steam" fill="none" stroke="#e9b8a8" stroke-width="4" stroke-linecap="round"><path d="M218 64c-5-8 5-11 0-19"/><path d="M232 62c-5-8 5-11 0-20"/></g><text class="zh" x="240" y="172" font-size="38" fill="#fffaf1" text-anchor="middle">一碗热汤面</text><text class="en" x="240" y="172" font-size="30" fill="#fffaf1" text-anchor="middle">A BOWL OF NOODLES</text></g>
+        <g class="sc" data-sc="ad"><rect width="480" height="270" fill="#ffcf1c"/><path class="rays" style="transform-origin:160px 122px" d="M160 122L580 122L572 204zM160 122L548 283L509 355zM160 122L457 419L393 471zM160 122L321 510L242 534zM160 122L160 542L78 534zM160 122L-1 510L-73 471zM160 122L-137 419L-189 355zM160 122L-228 283L-252 204zM160 122L-260 122L-252 40zM160 122L-228 -39L-189 -111zM160 122L-137 -175L-73 -227zM160 122L-1 -266L78 -290zM160 122L160 -298L242 -290zM160 122L321 -266L393 -227zM160 122L457 -175L509 -111zM160 122L548 -39L572 40z" fill="#ffe06a"/><g class="pan"><path d="M236 122h112a10 10 0 0 1 0 20H236z" fill="#2a2d31"/><ellipse cx="160" cy="132" rx="98" ry="38" fill="#1c1f22"/><ellipse cx="160" cy="124" rx="98" ry="36" fill="#3a3f45"/><ellipse cx="160" cy="126" rx="83" ry="28" fill="#24282c"/><path d="M98 116c15-12 40-17 66-16-24 3-42 8-57 21z" fill="#5b646c"/><ellipse cx="166" cy="128" rx="33" ry="13" fill="#fffdf8"/><ellipse cx="168" cy="125" rx="13" ry="7" fill="#ff9f1c"/></g><path class="burst" d="M456.0 96.0L443.8 106.5L450.3 121.2L434.7 125.3L434.2 141.3L418.4 138.3L410.9 152.5L398.0 143.0L385.1 152.5L377.6 138.3L361.8 141.3L361.3 125.3L345.7 121.2L352.2 106.5L340.0 96.0L352.2 85.5L345.7 70.8L361.3 66.7L361.8 50.7L377.6 53.7L385.1 39.5L398.0 49.0L410.9 39.5L418.4 53.7L434.2 50.7L434.7 66.7L450.3 70.8L443.8 85.5z" fill="#e02d1b"/><text class="zh" x="398" y="85" font-size="18" fill="#fff" text-anchor="middle">只要</text><text class="en" x="398" y="85" font-size="18" fill="#fff" text-anchor="middle">ONLY</text><text x="398" y="121" font-size="40" fill="#fff" text-anchor="middle">99</text><text class="zh" x="186" y="54" font-size="37" fill="#b01509" text-anchor="middle">不粘锅 大促销！</text><text class="en" x="186" y="54" font-size="27" fill="#b01509" text-anchor="middle">NON-STICK PAN SALE!</text><g class="buy"><rect x="82" y="174" width="156" height="38" rx="19" fill="#e02d1b"/><text class="zh" x="160" y="200" font-size="20" fill="#fff" text-anchor="middle">马上下单 »</text><text class="en" x="160" y="200" font-size="20" fill="#fff" text-anchor="middle">BUY NOW »</text></g><rect x="432" y="11" width="37" height="18" rx="5" fill="#000" opacity=".3"/><text class="zh" x="450.5" y="24.5" font-size="12" fill="#fff" text-anchor="middle">广告</text><text class="en" x="450.5" y="24.5" font-size="12" fill="#fff" text-anchor="middle">AD</text></g>
+        <g class="sc" data-sc="like"><rect width="480" height="270" fill="#0c1418" opacity=".56"/><g class="pop p1"><circle cx="132" cy="88" r="37" fill="#cc00ff"/><path d="M118 86h9v22h-9zM130 86l8-20c5 0 8 4 7 9l-2 8h13c4 0 6 3 5 7l-3 13c-1 3-3 5-6 5h-22z" fill="#fff"/></g><g class="pop p2"><circle cx="240" cy="88" r="37" fill="#cc00ff"/><circle cx="240" cy="88" r="20" fill="none" stroke="#fff" stroke-width="5"/><path d="M234 82l7-5v22" fill="none" stroke="#fff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/></g><g class="pop p3"><circle cx="348" cy="88" r="37" fill="#cc00ff"/><path d="M348 65l7 15 16 2-12 11 3 16-14-8-14 8 3-16-12-11 16-2z" fill="#fff"/></g><text class="zh" x="240" y="170" font-size="32" fill="#fff" text-anchor="middle">记得一键三连！</text><text class="en" x="240" y="170" font-size="30" fill="#fff" text-anchor="middle">Like and subscribe!</text></g>
+        <g class="sc" data-sc="shop"><rect width="480" height="270" fill="#0c1418" opacity=".6"/><g class="slide"><g transform="translate(-6 -18) rotate(-6 150 128)"><rect x="98" y="52" width="108" height="150" rx="6" fill="#b01509"/><rect x="98" y="52" width="14" height="150" rx="5" fill="#7f0e05"/><text class="zh" x="160" y="134" font-size="54" fill="#ffe0a1" text-anchor="middle">汤</text><text class="en" x="160" y="134" font-size="28" fill="#ffe0a1" text-anchor="middle">SOUP</text><path d="M134 160h52" stroke="#ffe0a1" stroke-width="3"/></g><text class="zh" x="336" y="104" font-size="38" fill="#fff" text-anchor="middle">我的新书</text><text class="en" x="336" y="104" font-size="30" fill="#fff" text-anchor="middle">My cookbook</text><text class="zh" x="336" y="139" font-size="22" fill="#ffff00" text-anchor="middle">上架啦，快来买！</text><text class="en" x="336" y="139" font-size="19" fill="#ffff00" text-anchor="middle">is out, go and buy it!</text></g></g>
+        <g class="sc" data-sc="black"><rect width="480" height="270" fill="#050607"/></g>
+        <g class="sc" data-sc="outro"><rect width="480" height="270" fill="#141b52"/><text class="zh" x="240" y="74" font-size="38" fill="#fff" text-anchor="middle">感谢观看</text><text class="en" x="240" y="74" font-size="34" fill="#fff" text-anchor="middle">Thanks for watching</text><g class="tiles"><g transform="translate(58 104)"><rect width="110" height="62" rx="7" fill="#232048"/><circle cx="84" cy="17" r="8" fill="#ffd98b"/><path d="M0 36h18V26h14v12h12V20h18v20h14V30h16v12h18v13a7 7 0 0 1-7 7H7a7 7 0 0 1-7-7z" fill="#38326e"/></g><g transform="translate(185 104)"><rect width="110" height="62" rx="7" fill="#f7b267"/><circle cx="38" cy="26" r="10" fill="#fff0cf"/><path d="M0 40l24-16 20 14 24-20 42 28v9a7 7 0 0 1-7 7H7a7 7 0 0 1-7-7z" fill="#e2703a"/></g><g transform="translate(312 104)"><rect width="110" height="62" rx="7" fill="#8fd3e8"/><path d="M0 34h110v21a7 7 0 0 1-7 7H7a7 7 0 0 1-7-7z" fill="#1f7fb0"/><path d="M62 40V13l18 25z" fill="#fff"/><path d="M59 40V19L46 37z" fill="#f05a3c"/><path d="M44 42h40l-7 8H51z" fill="#5b2f1b"/></g></g><g class="credits" fill="#8d97d8"><rect x="170" y="192" width="140" height="7" rx="3.5"/><rect x="190" y="208" width="100" height="7" rx="3.5"/><rect x="180" y="224" width="120" height="7" rx="3.5"/></g></g>
+        </svg>
+        <div class="shade"></div>
+        <div class="pnote" id="note" hidden><span><b id="note-title"></b><small id="note-time"></small></span><button type="button" id="note-do"></button></div>
+        <div class="pctl">
+          <div class="pbar" id="bar">
+            <i class="played"></i>
+            <i class="head"></i>
+            <input type="range" id="seek" min="0" max="1200" step="1" value="0" aria-label="播放位置 / Position">
+          </div>
+          <div class="prow">
+            <button type="button" id="play" aria-label="播放 / Play"><svg width="20" height="20" viewBox="0 0 16 16"><path d="M5 3l8 5-8 5z"/></svg></button>
+            <span><span id="time">4:51</span> / 20:00</span><span class="net" id="net">(18:22)</span>
+            <span class="ours" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 16 16"><path d="M5.5 2.8h-2.5v10.4h2.5M10.5 2.8h2.5v10.4h-2.5M8 8h.01"/></svg><svg width="20" height="20" viewBox="0 0 16 16"><path d="M6 4h7.5M6 8h7.5M6 12h7.5M2.8 4h.01M2.8 8h.01M2.8 12h.01"/></svg></span>
+            <i class="theirs"></i><i class="theirs"></i>
+          </div>
+        </div>
+      </div>
+      <div class="under">
+        <label class="try">
+          <span class="switch"><input type="checkbox" id="on" checked><span></span></span>
+          <span>
+            <b><span class="zh">启用 bsb-mesh</span><span class="en">Use bsb-mesh</span></b>
+            <small id="try-hint"><span class="zh" data-on="关掉它，看看会怎样" data-off="打开它，再看一遍">关掉它，看看会怎样</span><span class="en" data-on="Switch it off and see" data-off="Switch it on and watch again">Switch it off and see</span></small>
+          </span>
+        </label>
+        <p class="count">
+          <small><span class="zh" data-on="这段 20 分钟的示例视频，已经省下" data-off="已经看掉的广告和废话">这段 20 分钟的示例视频，已经省下</span><span class="en" data-on="Saved in this 20-minute example" data-off="Ads and filler sat through">Saved in this 20-minute example</span></small>
+          <b id="count">1:18</b>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="install">
+    <h2><span class="zh">安装</span><span class="en">Install</span></h2>
+    <p class="sub"><span class="zh">从商店安装，之后自动更新。</span><span class="en">From your browser's store, with automatic updates.</span></p>
+    <div class="install">
       <div class="opt" data-browser="chrome">
-        <h2>Chrome <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h2>
+        <h3>Chrome <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h3>
         <p>
-          <span class="zh">从 Chrome 应用商店安装，之后自动更新。Brave、Vivaldi 等基于 Chromium 的浏览器也用这个。</span>
-          <span class="en">From the Chrome Web Store, with automatic updates. Also for Brave, Vivaldi and other Chromium browsers.</span>
+          <span class="zh">Brave、Vivaldi 等基于 Chromium 的浏览器也用这个。</span>
+          <span class="en">Also for Brave, Vivaldi and other Chromium browsers.</span>
         </p>
         <span class="state"><span class="zh">商店审核中，通过后这里会换成安装按钮</span><span class="en">In review at the store: the button comes when it has passed</span></span>
         <a class="btn primary" data-go="chromeStore" href="#manual" rel="noopener">
@@ -266,10 +498,10 @@
       </div>
 
       <div class="opt" data-browser="edge">
-        <h2>Microsoft Edge <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h2>
+        <h3>Microsoft Edge <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h3>
         <p>
-          <span class="zh">从 Edge 加载项商店安装，之后自动更新。</span>
-          <span class="en">From the Edge Add-ons store, with automatic updates.</span>
+          <span class="zh">在 Edge 加载项商店里。</span>
+          <span class="en">In the Edge Add-ons store.</span>
         </p>
         <span class="state"><span class="zh">商店审核中，通过后这里会换成安装按钮</span><span class="en">In review at the store: the button comes when it has passed</span></span>
         <a class="btn primary" data-go="edgeStore" data-tab="chromium" href="#manual" rel="noopener">
@@ -281,10 +513,10 @@
       </div>
 
       <div class="opt" data-browser="firefox">
-        <h2>Firefox <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h2>
+        <h3>Firefox <span class="yours"><span class="zh">你的浏览器</span><span class="en">Your browser</span></span></h3>
         <p>
-          <span class="zh">从 Firefox 附加组件商店安装，之后自动更新。需要 Firefox 140 或更新的版本。</span>
-          <span class="en">From Firefox Add-ons, with automatic updates. Needs Firefox 140 or newer.</span>
+          <span class="zh">在 Firefox 附加组件商店里。需要 Firefox 140 或更新的版本。</span>
+          <span class="en">In Firefox Add-ons. Needs Firefox 140 or newer.</span>
         </p>
         <span class="state"><span class="zh">商店审核中，通过后这里会换成安装按钮</span><span class="en">In review at the store: the button comes when it has passed</span></span>
         <a class="btn primary" data-go="firefoxStore" data-tab="firefox" href="#manual" rel="noopener">
@@ -295,40 +527,43 @@
         <span class="more" data-while-waiting="firefoxStore"><a href="#manual" data-tab="firefox"><span class="zh">离线安装的步骤在下面</span><span class="en">The steps for that are below</span></a></span>
       </div>
     </div>
+  </section>
 
-    <p class="note-mobile">
-      <span class="zh">这是给电脑上的浏览器用的扩展。请在电脑上用 Chrome、Edge 或 Firefox 打开这个页面。</span>
-      <span class="en">This is an extension for desktop browsers. Please open this page in Chrome, Edge or Firefox on a computer.</span>
-    </p>
-
-    <div class="shot">
-      <img class="zh" src="assets/shot-skip-zh.webp" width="1120" height="700" alt="播放器里的效果：进度条上标出片段，跳过后可以撤销；弹窗里显示这个视频的片段和累计节省的时间">
-      <img class="en" src="assets/shot-skip-en.webp" width="1120" height="700" alt="In the player: segments marked on the progress bar, a skip that can be undone; the popup shows this video's segments and the time saved">
-    </div>
-  </div>
-
-  <section>
+  <section class="sec" id="after">
     <h2><span class="zh">装上之后</span><span class="en">Once it is installed</span></h2>
     <p class="sub"><span class="zh">打开视频就生效，不需要设置。</span><span class="en">It works as soon as you open a video. Nothing to set up.</span></p>
-    <div class="cards">
-      <div class="card">
-        <div class="dots"><i style="background:#00d400"></i><i style="background:#ffff00"></i><i style="background:#00ffff"></i></div>
-        <h3><span class="zh">自动跳过，随时撤销</span><span class="en">Skips by itself, and you can undo</span></h3>
+    <div class="does">
+      <div>
+        <div class="scene">
+          <div class="lanes" id="lanes"></div>
+          <p class="says" id="says" aria-live="polite"></p>
+        </div>
+        <h3><span class="zh">每种片段，各管各的</span><span class="en">Each kind the way you like</span></h3>
         <p>
-          <span class="zh">赞助广告、片头片尾、互动提醒等十几种片段，每种都可以单独设成自动跳过、提示后跳过、只在进度条上标出，或者不管。</span>
-          <span class="en">Sponsor reads, intros, outros, reminders and a dozen more kinds: each can be skipped by itself, offered for skipping, only shown on the progress bar, or left alone.</span>
+          <span class="zh">赞助广告默认自动跳过。片头片尾、互动提醒等十几种片段，每种都可以单独设成自动跳过、提示后跳过、只在进度条上标出，或者不管。</span>
+          <span class="en">Sponsor reads are skipped by themselves. Intros, outros, reminders and a dozen more kinds: each can be skipped by itself, offered for skipping, only shown on the progress bar, or left alone.</span>
         </p>
       </div>
-      <div class="card">
-        <div class="dots"><i style="background:#338ced"></i><i style="background:#fbb315"></i></div>
+      <div>
+        <div class="scene" aria-hidden="true">
+          <span class="sent"><i></i><span class="zh">赞助广告</span><span class="en">Sponsor</span></span>
+          <div class="marking"><i class="band"></i><i class="done"></i><span class="from">3:26</span><span class="to">4:44</span><i class="run"></i></div>
+          <div class="steps3"><span class="a"><b class="zh">定起点</b><b class="en">Start</b></span><span class="b"><b class="zh">定终点</b><b class="en">End</b></span><span class="c"><b class="zh">大家都能跳过</b><b class="en">All skip it</b></span></div>
+        </div>
         <h3><span class="zh">大家一起标注</span><span class="en">Marked by its users</span></h3>
         <p>
           <span class="zh">看到没标的广告，在播放器里就能标出来；标错的可以踩下去。不用注册账号，身份是一把只存在你浏览器里的密钥。</span>
           <span class="en">Mark an unmarked sponsor read right in the player, and vote down a wrong one. There is no account: your identity is a key that stays in your browser.</span>
         </p>
       </div>
-      <div class="card">
-        <div class="dots"><i style="background:#1f9d4a"></i><i style="background:#7d8490"></i></div>
+      <div>
+        <div class="scene hash" aria-hidden="true">
+          <p><span class="zh">你在看的视频</span><span class="en">The video you watch</span></p>
+          <div class="id">BV1ra4menY2o</div>
+          <p><span class="zh">它的哈希，只发开头 4 位</span><span class="en">Its hash; only the first 4 leave</span></p>
+          <div class="long"><b>ce5e</b>7079bf0bf10bb1a8b395e8e419ebbac7685ee77f81cb5918f3fd442dbc8a</div>
+          <div class="wire"><span class="bit">ce5e</span><span class="node"><img src="assets/icon-128.png" alt=""></span></div>
+        </div>
         <h3><span class="zh">不知道你在看什么</span><span class="en">It does not know what you watch</span></h3>
         <p>
           <span class="zh">查询时只发送视频编号哈希的前几位，节点分不出是哪个视频。扩展只申请“存储”一项权限，没有广告，没有统计。<a href="./privacy.html">隐私政策</a>里逐条列出了它发送的每一种请求。</span>
@@ -338,103 +573,118 @@
     </div>
   </section>
 
-  <section id="manual">
-    <h2><span class="zh">离线安装</span><span class="en">Manual install</span></h2>
-    <p class="sub">
-      <span class="zh">打不开商店，或者想离线留一份时用。安装包和上架商店的是同一份。</span>
-      <span class="en">For when a store is out of reach, or you want an offline copy. The package is the same one listed in the stores.</span>
-    </p>
-    <div class="tabs" role="tablist">
-      <button type="button" role="tab" data-how="chromium" aria-selected="true">Chrome / Edge</button>
-      <button type="button" role="tab" data-how="firefox" aria-selected="false">Firefox</button>
+  <section class="sec by-hand" id="manual">
+    <div>
+      <h2><span class="zh">离线安装</span><span class="en">Manual install</span></h2>
+      <p class="sub">
+        <span class="zh">打不开商店，或者想离线留一份时用。安装包和上架商店的是同一份。</span>
+        <span class="en">For when a store is out of reach, or you want an offline copy. The package is the same one listed in the stores.</span>
+      </p>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-how="chromium" aria-selected="true">Chrome / Edge</button>
+        <button type="button" role="tab" data-how="firefox" aria-selected="false">Firefox</button>
+      </div>
     </div>
 
-    <div class="how on" data-how="chromium">
-      <div class="get">
-        <a class="btn primary" data-mirror="mirrorChrome" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener">
-          <span class="zh" data-mirrored="下载安装包（国内加速）" data-plain="到 GitHub 下载安装包">到 GitHub 下载安装包</span>
-          <span class="en" data-mirrored="Download the package (mirror)" data-plain="Get the package from GitHub">Get the package from GitHub</span>
-        </a>
-        <a class="btn" data-only-mirrored="mirrorChrome" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener" hidden>GitHub</a>
-        <span class="file"><span class="zh">文件名：</span><span class="en">File: </span><code>bsb-mesh-extension-<span class="zh">版本号</span><span class="en">version</span>-chrome.zip</code></span>
+    <div>
+      <div class="how on" data-how="chromium">
+        <div class="get">
+          <a class="btn primary" data-mirror="mirrorChrome" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener">
+            <span class="zh" data-mirrored="下载安装包（国内加速）" data-plain="到 GitHub 下载安装包">到 GitHub 下载安装包</span>
+            <span class="en" data-mirrored="Download the package (mirror)" data-plain="Get the package from GitHub">Get the package from GitHub</span>
+          </a>
+          <a class="btn" data-only-mirrored="mirrorChrome" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener" hidden>GitHub</a>
+          <span class="file"><span class="zh">文件名：</span><span class="en">File: </span><code>bsb-mesh-extension-<span class="zh">版本号</span><span class="en">version</span>-chrome.zip</code></span>
+        </div>
+        <ol class="steps">
+          <li>
+            <div>
+            <h3><span class="zh">解压</span><span class="en">Unpack it</span></h3>
+            <p>
+              <span class="zh">把压缩包解压到一个以后不会删、不会挪的文件夹。浏览器每次启动都从这个文件夹读取扩展。</span>
+              <span class="en">Unpack the archive into a folder you will not delete or move: the browser reads the extension from there every time it starts.</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar tight"><span class="zip"></span><span>…-chrome.zip</span><span>→</span><span class="dir"></span><span>bsb-mesh-extension</span></div></div>
+          </li>
+          <li>
+            <div>
+            <h3><span class="zh">打开扩展页，开启开发者模式</span><span class="en">Open the extensions page, switch on Developer mode</span></h3>
+            <p>
+              <span class="zh">在地址栏输入 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>），打开页面上的「开发者模式」开关。</span>
+              <span class="en">Type <code>chrome://extensions</code> into the address bar (<code>edge://extensions</code> in Edge) and switch on “Developer mode” on that page.</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar"><span class="url">chrome://extensions</span><span class="flip"><span class="zh">开发者模式</span><span class="en">Developer mode</span><i></i></span></div></div>
+          </li>
+          <li>
+            <div>
+            <h3><span class="zh">加载解压出来的文件夹</span><span class="en">Load the unpacked folder</span></h3>
+            <p>
+              <span class="zh">点「加载未打包的扩展程序」（旧版本叫「加载已解压的扩展程序」），选中第 1 步的文件夹。Edge 里按钮的叫法略有不同。</span>
+              <span class="en">Click “Load unpacked” and pick the folder from step 1. Edge names the button slightly differently.</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar"><span class="chip hot"><span class="zh">加载未打包的扩展程序</span><span class="en">Load unpacked</span></span><span class="chip"><span class="zh">打包扩展程序</span><span class="en">Pack extension</span></span><span class="chip"><span class="zh">更新</span><span class="en">Update</span></span></div></div>
+          </li>
+          <li>
+            <div>
+            <h3><span class="zh">完成</span><span class="en">Done</span></h3>
+            <p>
+              <span class="zh">扩展出现在列表里就装好了。点工具栏上的拼图图标可以把它固定出来。打开一个视频试试。</span>
+              <span class="en">When the extension shows in the list, it is installed. The puzzle icon in the toolbar lets you pin it. Open a video to try it.</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar"><img src="assets/icon-128.png" alt="" width="26" height="26" style="border-radius:6px"><span style="color:var(--ink)">bsb-mesh</span><span class="flip" style="margin-left:auto"><i></i></span></div></div>
+          </li>
+        </ol>
+        <p class="tip">
+          <span class="zh">这样装的扩展不会自动更新：出了新版本，下载新的安装包解压到同一个文件夹，再到扩展页点一下「更新」。从商店安装的会自己更新。</span>
+          <span class="en">An extension installed this way does not update itself: for a new version, unpack the new package into the same folder and click “Update” on the extensions page. A copy from a store updates by itself.</span>
+        </p>
       </div>
-      <ol class="steps">
-        <li>
-          <h3><span class="zh">解压</span><span class="en">Unpack it</span></h3>
-          <p>
-            <span class="zh">把压缩包解压到一个以后不会删、不会挪的文件夹。浏览器每次启动都从这个文件夹读取扩展。</span>
-            <span class="en">Unpack the archive into a folder you will not delete or move: the browser reads the extension from there every time it starts.</span>
-          </p>
-          <div class="mock"><div class="folder"><span class="zip"></span><span>…-chrome.zip</span><span class="arrow">→</span><span class="ico"></span><span>bsb-mesh-extension</span></div></div>
-        </li>
-        <li>
-          <h3><span class="zh">打开扩展页，开启开发者模式</span><span class="en">Open the extensions page, switch on Developer mode</span></h3>
-          <p>
-            <span class="zh">在地址栏输入 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>），打开页面上的「开发者模式」开关。</span>
-            <span class="en">Type <code>chrome://extensions</code> into the address bar (<code>edge://extensions</code> in Edge) and switch on “Developer mode” on that page.</span>
-          </p>
-          <div class="mock"><div class="bar"><span class="url">chrome://extensions</span><span class="switch"><span class="zh">开发者模式</span><span class="en">Developer mode</span><i></i></span></div></div>
-        </li>
-        <li>
-          <h3><span class="zh">加载解压出来的文件夹</span><span class="en">Load the unpacked folder</span></h3>
-          <p>
-            <span class="zh">点「加载未打包的扩展程序」（旧版本叫「加载已解压的扩展程序」），选中第 1 步的文件夹。Edge 里按钮的叫法略有不同。</span>
-            <span class="en">Click “Load unpacked” and pick the folder from step 1. Edge names the button slightly differently.</span>
-          </p>
-          <div class="mock"><div class="bar"><span class="chip hot"><span class="zh">加载未打包的扩展程序</span><span class="en">Load unpacked</span></span><span class="chip"><span class="zh">打包扩展程序</span><span class="en">Pack extension</span></span><span class="chip"><span class="zh">更新</span><span class="en">Update</span></span></div></div>
-        </li>
-        <li>
-          <h3><span class="zh">完成</span><span class="en">Done</span></h3>
-          <p>
-            <span class="zh">扩展出现在列表里就装好了。点工具栏上的拼图图标可以把它固定出来。打开一个视频试试。</span>
-            <span class="en">When the extension shows in the list, it is installed. The puzzle icon in the toolbar lets you pin it. Open a video to try it.</span>
-          </p>
-          <div class="mock"><div class="bar"><span class="tile"></span><span style="color:var(--ink)">bsb-mesh</span><span class="switch" style="margin-left:auto"><i></i></span></div></div>
-        </li>
-      </ol>
-      <p class="tip">
-        <span class="zh">这样装的扩展不会自动更新：出了新版本，下载新的安装包解压到同一个文件夹，再到扩展页点一下「更新」。从商店安装的会自己更新。</span>
-        <span class="en">An extension installed this way does not update itself: for a new version, unpack the new package into the same folder and click “Update” on the extensions page. A copy from a store updates by itself.</span>
+
+      <div class="how" data-how="firefox">
+        <div class="get">
+          <a class="btn primary" data-mirror="mirrorFirefox" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener">
+            <span class="zh" data-mirrored="下载官方签名包（国内加速）" data-plain="到 GitHub 下载官方签名包">到 GitHub 下载官方签名包</span>
+            <span class="en" data-mirrored="Download signed .xpi (mirror)" data-plain="Get the signed .xpi from GitHub">Get the signed .xpi from GitHub</span>
+          </a>
+          <a class="btn" data-only-mirrored="mirrorFirefox" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener" hidden>GitHub</a>
+          <span class="file"><span class="zh">文件名：</span><span class="en">File: </span><code>bsb-mesh-extension-<span class="zh">版本号</span><span class="en">version</span>-firefox.xpi</code></span>
+        </div>
+        <ol class="steps">
+          <li>
+            <div>
+            <h3><span class="zh">打开附加组件页</span><span class="en">Open the add-ons page</span></h3>
+            <p>
+              <span class="zh">在地址栏输入 <code>about:addons</code>，切换到左侧的「扩展」。</span>
+              <span class="en">Type <code>about:addons</code> into the address bar and select “Extensions”.</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar"><span class="url">about:addons</span><span class="chip">⚙</span></div></div>
+          </li>
+          <li>
+            <div>
+            <h3><span class="zh">从文件安装（或直接拖进窗口）</span><span class="en">Install from file (or drop it onto Firefox)</span></h3>
+            <p>
+              <span class="zh">点右上角齿轮图标，选「从文件安装附加组件…」（Install Add-on From File…），选中下载的 <code>.xpi</code> 文件并点「添加」；也可以直接把 <code>.xpi</code> 拖进 Firefox 窗口。</span>
+              <span class="en">Click the gear icon at the top right, choose “Install Add-on From File…”, pick the downloaded <code>.xpi</code> and click “Add” (or drag the <code>.xpi</code> straight onto a Firefox window).</span>
+            </p>
+            </div>
+            <div class="mock"><div class="bar"><span class="chip hot"><span class="zh">从文件安装附加组件…</span><span class="en">Install Add-on From File…</span></span><span class="zip"></span><span>…-firefox.xpi</span></div></div>
+          </li>
+        </ol>
+        <p class="tip">
+          <span class="zh">这份 <code>.xpi</code> 由 Mozilla（Firefox 附加组件商店）官方签名，安装后永久保留，重启不会消失，身份与设置正常保存；能访问商店时也会自动更新。刚发布的新版本若还在等待 Mozilla 签名，发布页尚未附带 <code>.xpi</code> 时，可先从上方商店安装或下载上一版的 <code>.xpi</code>（临时测试也可在 <code>about:debugging</code> 载入 <code>-firefox.zip</code>）。</span>
+          <span class="en">This <code>.xpi</code> is signed by Mozilla (Firefox Add-ons): it stays installed across restarts, keeps your identity and settings, and updates automatically when Firefox can reach the store. Right after a new release, while Mozilla is still signing the new <code>.xpi</code>, install from the store above or use the previous release's <code>.xpi</code> (for temporary testing, <code>-firefox.zip</code> can also be loaded in <code>about:debugging</code>).</span>
+        </p>
+      </div>
+      <p class="check">
+        <span class="zh">每个发布版本都附带 <code>SHA256SUMS.txt</code> 和构建来源证明，可以核对下载到的文件；见 <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases" rel="noopener">GitHub 上的发布页</a>。</span>
+        <span class="en">Every release comes with <code>SHA256SUMS.txt</code> and a build provenance attestation to check your download against; see the <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases" rel="noopener">releases on GitHub</a>.</span>
       </p>
     </div>
-
-    <div class="how" data-how="firefox">
-      <div class="get">
-        <a class="btn primary" data-mirror="mirrorFirefox" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener">
-          <span class="zh" data-mirrored="下载官方签名包（国内加速）" data-plain="到 GitHub 下载官方签名包">到 GitHub 下载官方签名包</span>
-          <span class="en" data-mirrored="Download signed .xpi (mirror)" data-plain="Get the signed .xpi from GitHub">Get the signed .xpi from GitHub</span>
-        </a>
-        <a class="btn" data-only-mirrored="mirrorFirefox" href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases/latest" rel="noopener" hidden>GitHub</a>
-        <span class="file"><span class="zh">文件名：</span><span class="en">File: </span><code>bsb-mesh-extension-<span class="zh">版本号</span><span class="en">version</span>-firefox.xpi</code></span>
-      </div>
-      <ol class="steps">
-        <li>
-          <h3><span class="zh">打开附加组件页</span><span class="en">Open the add-ons page</span></h3>
-          <p>
-            <span class="zh">在地址栏输入 <code>about:addons</code>，切换到左侧的「扩展」。</span>
-            <span class="en">Type <code>about:addons</code> into the address bar and select “Extensions”.</span>
-          </p>
-          <div class="mock"><div class="bar"><span class="url">about:addons</span><span class="chip">⚙</span></div></div>
-        </li>
-        <li>
-          <h3><span class="zh">从文件安装（或直接拖进窗口）</span><span class="en">Install from file (or drop it onto Firefox)</span></h3>
-          <p>
-            <span class="zh">点右上角齿轮图标，选「从文件安装附加组件…」（Install Add-on From File…），选中下载的 <code>.xpi</code> 文件并点「添加」；也可以直接把 <code>.xpi</code> 拖进 Firefox 窗口。</span>
-            <span class="en">Click the gear icon at the top right, choose “Install Add-on From File…”, pick the downloaded <code>.xpi</code> and click “Add” (or drag the <code>.xpi</code> straight onto a Firefox window).</span>
-          </p>
-          <div class="mock"><div class="bar"><span class="chip hot"><span class="zh">从文件安装附加组件…</span><span class="en">Install Add-on From File…</span></span><span class="zip"></span><span>…-firefox.xpi</span></div></div>
-        </li>
-      </ol>
-      <p class="tip">
-        <span class="zh">这份 <code>.xpi</code> 由 Mozilla（Firefox 附加组件商店）官方签名，安装后永久保留，重启不会消失，身份与设置正常保存；能访问商店时也会自动更新。刚发布的新版本若还在等待 Mozilla 签名，发布页尚未附带 <code>.xpi</code> 时，可先从上方商店安装或下载上一版的 <code>.xpi</code>（临时测试也可在 <code>about:debugging</code> 载入 <code>-firefox.zip</code>）。</span>
-        <span class="en">This <code>.xpi</code> is signed by Mozilla (Firefox Add-ons): it stays installed across restarts, keeps your identity and settings, and updates automatically when Firefox can reach the store. Right after a new release, while Mozilla is still signing the new <code>.xpi</code>, install from the store above or use the previous release's <code>.xpi</code> (for temporary testing, <code>-firefox.zip</code> can also be loaded in <code>about:debugging</code>).</span>
-      </p>
-    </div>
-
-    <p class="sub" style="margin-top:18px;font-size:0.9rem">
-      <span class="zh">每个发布版本都附带 <code>SHA256SUMS.txt</code> 和构建来源证明，可以核对下载到的文件；见 <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases" rel="noopener">GitHub 上的发布页</a>。</span>
-      <span class="en">Every release comes with <code>SHA256SUMS.txt</code> and a build provenance attestation to check your download against; see the <a href="https://github.com/MUMU-DADA/bsb-mesh-extension/releases" rel="noopener">releases on GitHub</a>.</span>
-    </p>
   </section>
 
   <footer>
@@ -449,7 +699,7 @@
       <span class="en">Open source under the BSD 3-Clause License. Not affiliated with Bilibili or YouTube.</span>
     </div>
   </footer>
-</div>
+</main>
 
 <script>
 (function () {
@@ -480,6 +730,8 @@
   var lang = (fromUrl && fromUrl[1]) || (saved === 'zh' || saved === 'en' ? saved : null) ||
     (/^zh\b/i.test(navigator.language || '') ? 'zh' : 'en');
   var langButton = document.getElementById('lang');
+  /** What else has to say something else in another language. */
+  var onLang = [];
   var setLang = function (next) {
     lang = next;
     root.setAttribute('data-lang', next);
@@ -488,6 +740,7 @@
     document.title = next === 'zh'
       ? 'bsb-mesh · 跳过 B 站与 YouTube 视频里的赞助广告'
       : 'bsb-mesh · Skip sponsor reads on Bilibili and YouTube';
+    onLang.forEach(function (fn) { fn(); });
   };
   setLang(lang);
   langButton.addEventListener('click', function () {
@@ -501,7 +754,10 @@
   var browser = /Edg\//.test(ua) ? 'edge' : /Firefox\//.test(ua) ? 'firefox' : /Chrome\//.test(ua) ? 'chrome' : 'other';
   if (mobile) root.setAttribute('data-device', 'mobile');
   each('.opt', function (opt) {
-    if (!mobile && opt.getAttribute('data-browser') === browser) opt.classList.add('mine');
+    if (!mobile && opt.getAttribute('data-browser') === browser) {
+      opt.classList.add('mine');
+      root.setAttribute('data-known', '');
+    }
   });
 
   // --- the steps: one browser family at a time
@@ -546,9 +802,303 @@
   each('a[data-only-mirrored]', function (a) {
     a.hidden = !LINKS[a.getAttribute('data-only-mirrored')];
   });
+  // The big button at the top is the one of the visitor's own browser.
+  var mine = document.querySelector('.opt.mine .btn');
+  if (mine) {
+    var go = document.getElementById('go');
+    go.textContent = '';
+    each('span', function (label) { go.appendChild(label.cloneNode(true)); }, mine);
+    go.href = mine.href;
+    if (mine.target) { go.target = mine.target; go.rel = 'noopener'; }
+    if (mine.getAttribute('data-tab')) go.setAttribute('data-tab', mine.getAttribute('data-tab'));
+    document.getElementById('others').hidden = false;
+  }
+  // To the package: the steps for that browser, and the button to press blinks.
   each('a[data-tab]', function (a) {
-    a.addEventListener('click', function () { showTab(a.getAttribute('data-tab')); });
+    a.addEventListener('click', function () {
+      showTab(a.getAttribute('data-tab'));
+      var get = document.querySelector('.how.on .get');
+      get.classList.remove('flash');
+      setTimeout(function () { get.classList.add('flash'); }, 500);
+    });
   });
+
+  // --- the film: twenty made-up minutes about a bowl of noodles, the same video the extension's own
+  // settings page plays. It treats its segments as the extension does when it is new: sponsors and
+  // empty parts are jumped over, the other kinds are offered. (Shown, not measured: no real video.)
+  var LENGTH = 1200;
+  var PARTS = [
+    // from, to, colour, what the extension does, seconds of the video in one second of the film
+    { id: 'intro', zh: '片头', en: 'Intro', from: 0, to: 18, colour: '#00ffff', does: 'offer', pace: 11, sc: ['intro'] },
+    { id: 'sponsor', zh: '赞助广告', en: 'Sponsor', from: 206, to: 284, colour: '#00d400', does: 'skip', pace: 23, sc: ['ad'] },
+    { id: 'interaction', zh: '互动提醒', en: 'Interaction reminder', from: 336, to: 354, colour: '#cc00ff', does: 'offer', pace: 9, sc: ['pot', 'like'] },
+    { id: 'selfpromo', zh: '自我推广', en: 'Self-promotion', from: 404, to: 446, colour: '#ffff00', does: 'offer', pace: 19, sc: ['pot', 'shop'] },
+    { id: 'padding', zh: '空白', en: 'Blank', from: 884, to: 904, colour: '#222222', does: 'skip', pace: 13, sc: ['black'] },
+    { id: 'outro', zh: '片尾', en: 'Endcards / credits', from: 1118, to: 1200, colour: '#0202ed', does: 'offer', pace: 31, sc: ['outro'] }
+  ];
+  var PACE = 76;
+  var SCENES = [[292, 'prep'], [640, 'pot'], [960, 'bowl'], [LENGTH + 1, 'eat']];
+  var WORDS = {
+    skipped: { zh: '已跳过「*」', en: 'Skipped "*"', button: { zh: '撤销', en: 'Undo' } },
+    undone: { zh: '已回到「*」开头', en: 'Back at the start of "*"', button: { zh: '重新跳过', en: 'Skip again' } },
+    offer: { zh: '这段是「*」', en: 'This part is "*"', button: { zh: '跳过', en: 'Skip' } }
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var player = $('player'), bar = $('bar'), played = bar.querySelector('.played'), head = bar.querySelector('.head');
+  var ICONS = { play: 'M5 3l8 5-8 5z', pause: 'M5.5 3.5v9M10.5 3.5v9' };
+  var calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var film = { pos: 291, on: true, running: false, wanted: !calm, inView: false, last: 0, jump: null, rest: 0, saved: 78, gain: 78, seen: 0, undone: {}, note: null, noteFor: 0, frame: 0 };
+
+  var clock = function (s) { s = Math.floor(s + 0.001); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); };
+  var partAt = function (pos) {
+    for (var i = 0; i < PARTS.length; i++) if (pos >= PARTS[i].from && pos < PARTS[i].to) return PARTS[i];
+    return null;
+  };
+
+  PARTS.forEach(function (part) {
+    var i = document.createElement('i');
+    i.className = 'seg';
+    i.style.left = part.from / LENGTH * 100 + '%';
+    i.style.width = (part.to - part.from) / LENGTH * 100 + '%';
+    i.style.background = part.colour;
+    bar.insertBefore(i, head);
+  });
+
+  var scenes = {};
+  each('.film [data-sc]', function (g) { scenes[g.getAttribute('data-sc')] = g; });
+  var shown = '';
+  /** (Written only when it changes: this runs with every picture.) */
+  var write = function (id, text) { if ($(id).textContent !== text) $(id).textContent = text; };
+  var draw = function () {
+    // What is skipped by itself is not seen for a moment: its picture is already the one behind it.
+    var pos = film.jump ? film.jump.to : film.pos, part = partAt(pos);
+    if (part && film.on && part.does === 'skip' && !film.undone[part.id]) { pos = part.to; part = partAt(pos); }
+    var names = part && part.sc;
+    for (var i = 0; !names && i < SCENES.length; i++) if (pos < SCENES[i][0]) names = [SCENES[i][1]];
+    if (!names) names = ['eat'];
+    if (names.join() !== shown) {
+      shown = names.join();
+      for (var name in scenes) scenes[name].classList.toggle('on', names.indexOf(name) >= 0);
+    }
+    var at = film.pos / LENGTH * 100 + '%';
+    head.style.left = at;
+    played.style.width = at;
+    write('time', clock(film.pos));
+    $('seek').value = film.pos;
+    write('count', clock(film.on ? film.saved : film.seen));
+  };
+  var tell = function (kind, part) {
+    var same = film.note && film.note.kind === kind && film.note.part === part;
+    if (same || (!film.note && !kind)) return;
+    film.note = kind ? { kind: kind, part: part } : null;
+    var note = $('note');
+    note.hidden = !kind;
+    if (!kind) return;
+    var words = WORDS[kind];
+    note.style.setProperty('--c', part.colour);
+    $('note-title').textContent = words[lang].replace('*', part[lang]);
+    $('note-time').textContent = clock(part.from) + ' – ' + clock(part.to);
+    $('note-do').textContent = words.button[lang];
+    $('note-do').className = kind === 'skipped' ? '' : 'go';
+    // (The same element again: it comes in anew.)
+    note.style.animation = 'none';
+    void note.offsetWidth;
+    note.style.animation = '';
+  };
+  /** By itself a segment is jumped over from its very start; a click saves what was left of it. */
+  var leap = function (part, byItself) {
+    if (byItself) film.pos = part.from;
+    film.gain = part.to - Math.max(part.from, film.pos);
+    film.saved += film.gain;
+    film.jump = { from: film.pos, to: part.to, done: 0 };
+    film.noteFor = 2300;
+    tell('skipped', part);
+  };
+
+  var step = function (now) {
+    var ms = Math.min(50, now - (film.last || now));
+    film.last = now;
+    if (film.rest > 0) {
+      film.rest -= ms;
+      if (film.rest <= 0) again(0);
+    } else if (film.jump) {
+      var j = film.jump;
+      j.done = Math.min(1, j.done + ms / 340);
+      film.pos = calm ? j.to : j.from + (j.to - j.from) * (1 - Math.pow(1 - j.done, 3));
+      if (j.done >= 1 || calm) { film.pos = j.to; film.jump = null; }
+    } else {
+      var part = partAt(film.pos);
+      if (film.noteFor > 0) film.noteFor -= ms;
+      if (part && film.on && part.does === 'skip' && !film.undone[part.id]) {
+        leap(part, true);
+      } else {
+        var gone = ms / 1000 * (part ? part.pace : PACE);
+        if (part && !film.on) film.seen += Math.min(gone, part.to - film.pos);
+        if (part && film.on) tell(film.undone[part.id] ? 'undone' : 'offer', part);
+        else if (film.noteFor <= 0) tell(null);
+        film.pos += gone;
+        if (film.pos >= LENGTH) { film.pos = LENGTH; tell(null); film.rest = 2600; }
+      }
+    }
+    draw();
+    film.frame = requestAnimationFrame(step);
+  };
+  var again = function (from) {
+    film.pos = from; film.jump = null; film.rest = 0; film.saved = 0; film.seen = 0; film.undone = {}; film.noteFor = 0;
+    tell(null);
+  };
+  /** Runs while it is wanted and can be seen. */
+  var settle = function () {
+    var run = film.wanted && film.inView;
+    if (run === film.running) return;
+    film.running = run;
+    player.classList.toggle('still', !run);
+    cancelAnimationFrame(film.frame);
+    film.last = 0;
+    if (run) film.frame = requestAnimationFrame(step);
+  };
+  var button = function () {
+    $('play').querySelector('path').setAttribute('d', ICONS[film.wanted ? 'pause' : 'play']);
+    $('play').setAttribute('aria-label', film.wanted ? '暂停 / Pause' : '播放 / Play');
+  };
+  $('play').addEventListener('click', function () { film.wanted = !film.wanted; button(); settle(); });
+  $('on').addEventListener('change', function () {
+    film.on = this.checked;
+    player.classList.toggle('off', !film.on);
+    labels();
+    // To just before the sponsor: that is where the difference is.
+    again(188);
+    film.wanted = true;
+    button(); settle(); draw();
+  });
+  $('note-do').addEventListener('click', function () {
+    var note = film.note;
+    if (!note) return;
+    if (note.kind === 'skipped') {
+      film.saved = Math.max(0, film.saved - film.gain);
+      film.undone[note.part.id] = true;
+      film.jump = null; film.rest = 0; film.noteFor = 0;
+      film.pos = note.part.from;
+      tell('undone', note.part);
+    } else {
+      leap(note.part);
+    }
+    film.wanted = true;
+    button(); settle(); draw();
+  });
+  $('seek').addEventListener('input', function () {
+    film.pos = Math.min(LENGTH - 1, Number(this.value));
+    this.setAttribute('aria-valuetext', clock(film.pos));
+    film.jump = null; film.rest = 0; film.noteFor = 0;
+    tell(null);
+    draw();
+  });
+  var labels = function () {
+    each('.under [data-on]', function (el) { el.textContent = el.getAttribute(film.on ? 'data-on' : 'data-off'); });
+  };
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(function (seen) { film.inView = seen[seen.length - 1].isIntersecting; settle(); }, { threshold: 0.35 }).observe(player);
+  } else {
+    film.inView = true;
+  }
+  // (Without motion it stands where a sponsor has just been skipped, until somebody presses play.)
+  if (calm) tell('skipped', PARTS[1]); else again(0);
+  button(); draw(); settle();
+
+  // --- each kind the way you like: four lanes to try
+  var STOPS = [{ zh: '自动跳过', en: 'Skip automatically' }, { zh: '提示跳过', en: 'Offer to skip' }, { zh: '只标出', en: 'Only show' }, { zh: '忽略', en: 'Ignore' }];
+  var LANES = [
+    { zh: '赞助广告', en: 'Sponsor', colour: '#00d400', at: 0 },
+    { zh: '片头', en: 'Intro', colour: '#00ffff', at: 1 },
+    { zh: '互动提醒', en: 'Reminder', colour: '#cc00ff', at: 1 },
+    { zh: '闲聊跑题', en: 'Filler', colour: '#7300ff', at: 2 }
+  ];
+  var touched = 0;
+  var say = function () {
+    var lane = LANES[touched], says = $('says'), b = document.createElement('b');
+    b.textContent = lane[lang];
+    says.textContent = '';
+    says.appendChild(b);
+    says.appendChild(document.createTextNode((lang === 'zh' ? '：' : ': ') + STOPS[lane.at][lang]));
+  };
+  var buildLanes = function () {
+    var box = $('lanes');
+    box.textContent = '';
+    LANES.forEach(function (lane, n) {
+      var row = document.createElement('div'), name = document.createElement('span'), dot = document.createElement('i');
+      row.className = 'lane' + (lane.at === 3 ? ' left' : '');
+      row.setAttribute('role', 'radiogroup');
+      row.setAttribute('aria-label', lane[lang]);
+      row.style.setProperty('--c', lane.colour);
+      row.style.setProperty('--at', lane.at);
+      name.textContent = lane[lang];
+      row.appendChild(name);
+      STOPS.forEach(function (stop, i) {
+        var label = document.createElement('label'), input = document.createElement('input');
+        label.title = stop[lang];
+        input.type = 'radio';
+        input.name = 'lane-' + n;
+        input.checked = lane.at === i;
+        input.setAttribute('aria-label', stop[lang]);
+        input.addEventListener('change', function () {
+          lane.at = i;
+          touched = n;
+          row.style.setProperty('--at', i);
+          row.classList.toggle('left', i === 3);
+          say();
+        });
+        label.appendChild(input);
+        label.appendChild(document.createElement('i'));
+        row.appendChild(label);
+      });
+      dot.className = 'dot';
+      row.appendChild(dot);
+      box.appendChild(row);
+    });
+    say();
+  };
+
+  // --- the bar at the top: how far down the page one is, as in a video
+  var items = Array.prototype.slice.call(document.querySelectorAll('.nav-item'));
+  var stops = items.map(function (a) { return $(a.getAttribute('href').slice(1)); });
+  var navHead = document.querySelector('.nav-head');
+  var waiting = false;
+  var place = function () {
+    waiting = false;
+    var y = window.pageYOffset, line = document.querySelector('.top').offsetHeight + window.innerHeight * 0.32;
+    var end = document.documentElement.scrollHeight - window.innerHeight;
+    var tops = stops.map(function (el) { return Math.max(0, el.getBoundingClientRect().top + y - line); });
+    tops[0] = 0;
+    // (The last sections may be too short to ever reach the line: they share what is left.)
+    for (var k = tops.length - 1, most = end - 40; k > 0; k--, most -= 60) tops[k] = Math.min(tops[k], Math.max(k, most));
+    tops.push(Math.max(end, 1));
+    var now = 0;
+    for (var i = 0; i < items.length; i++) if (y >= tops[i] - 0.5) now = i;
+    items.forEach(function (a, n) {
+      var p = n < now ? 1 : n > now ? 0 : Math.min(1, Math.max(0, (y - tops[n]) / Math.max(1, tops[n + 1] - tops[n])));
+      a.style.setProperty('--p', p.toFixed(4));
+      a.classList.toggle('now', n === now);
+      if (n === now) {
+        a.setAttribute('aria-current', 'true');
+        navHead.style.transform = 'translateX(' + (a.offsetLeft + p * a.offsetWidth).toFixed(1) + 'px)';
+      } else {
+        a.removeAttribute('aria-current');
+      }
+    });
+  };
+  var soon = function () { if (!waiting) { waiting = true; requestAnimationFrame(place); } };
+  window.addEventListener('scroll', soon, { passive: true });
+  window.addEventListener('resize', soon);
+
+  onLang.push(function () {
+    var note = film.note;
+    film.note = null;
+    if (note) tell(note.kind, note.part);
+    labels();
+    buildLanes();
+    place();
+  });
+  setLang(lang);
 })();
 </script>
 </body>
