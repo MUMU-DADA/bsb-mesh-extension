@@ -22,7 +22,7 @@ import {
   type BundleFile,
 } from '../../../core/key-bundle';
 import { MAX_BIO_CHARS, tidyBio } from '../../../core/statements';
-import { formatDuration } from '../../../i18n';
+import { resolveLocale } from '../../../i18n';
 import { ask } from '../../../messaging/channel';
 import type {
   BasicActionResponse,
@@ -36,7 +36,8 @@ import { ConfirmDialog, Dialog } from '../../../ui/Dialog';
 import { Face } from '../../../ui/Face';
 import { Icon } from '../../../ui/kit';
 import { AvatarEditor } from './AvatarEditor';
-import { downloadBlob, downloadText, Group, Row, type SectionProps } from './shared';
+import { shortCount, timeInOneUnit } from '../../../ui/figures';
+import { downloadBlob, downloadText, Group, Row, Stage, type SectionProps } from './shared';
 
 type Question =
   | null
@@ -392,6 +393,8 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
   const bio = identity ? (identity.bio ?? '') : (listed?.bio ?? '');
   const info = identity?.info;
   const avatar = identity ? (identity.avatar ?? null) : (listed?.avatar ?? null);
+  const locale = resolveLocale(settings.locale);
+  const [saved, savedUnit] = timeInOneUnit(t.popup.work.units, info?.minutesSaved ?? 0, locale);
   const bioLeft = MAX_BIO_CHARS - [...tidyBio(bioDraft)].length;
   /** The one in use was retired in this network: nothing of it can be changed here. */
   const isOff = (identity ?? listed)?.deactivated === true;
@@ -565,17 +568,60 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
         />
       )}
 
-      <p class="lead">{i.intro}</p>
-
-      <section class="group">
-        <div class="card profile">
-          <div class="profile-head">
-            <Face keyId={keyId} avatar={avatar} size={56} label={i.avatar} />
-            <div class="profile-name">
-              <strong>{displayName}</strong>
-              {bio && <span class="profile-bio">{bio}</span>}
-              <span class="mono faint">{keyId ? `${keyId.slice(0, 16)}…` : ''}</span>
-            </div>
+      <Stage
+        title={t.options.nav.identity}
+        lead={i.intro}
+        class="id-stage"
+        side={
+          info ? (
+            <>
+              <p class="hero-label">{i.statSaved}</p>
+              <p class="big" data-saved>
+                {saved}
+                <small>{savedUnit}</small>
+              </p>
+              {(info.segmentCount ?? 0) > 0 ? (
+                <dl class="spec profile-stats">
+                  <div>
+                    <dt>{i.statSegments}</dt>
+                    <dd title={(info.segmentCount ?? 0).toLocaleString(locale)}>
+                      {shortCount(info.segmentCount ?? 0, locale)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{i.statViews}</dt>
+                    <dd title={(info.viewCount ?? 0).toLocaleString(locale)}>
+                      {shortCount(info.viewCount ?? 0, locale)}
+                    </dd>
+                  </div>
+                </dl>
+              ) : (
+                <p class="lead">{t.popup.work.none}</p>
+              )}
+            </>
+          ) : (
+            ''
+          )
+        }
+      >
+        <div class="profile-head">
+          <button
+            type="button"
+            class="profile-face"
+            disabled={!keyId || isOff}
+            title={avatar ? i.avatarChange : i.avatarDraw}
+            aria-label={avatar ? i.avatarChange : i.avatarDraw}
+            onClick={() => setDrawing(true)}
+          >
+            <Face keyId={keyId} avatar={avatar} size={128} label={i.avatar} />
+            <span>
+              <Icon name="edit" />
+            </span>
+          </button>
+          <div class="profile-name">
+            <strong>{displayName}</strong>
+            {bio && <span class="profile-bio">{bio}</span>}
+            <span class="mono faint">{keyId ? `${keyId.slice(0, 16)}…` : ''}</span>
             <div class="profile-actions">
               <button
                 type="button"
@@ -599,34 +645,27 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
               )}
             </div>
           </div>
-          {isOff && (
-            <p class="profile-warn bad" role="alert">
-              <Icon name="warn" />
-              {i.off.isOff(thisNet)}
-            </p>
-          )}
-          {(identity?.hiddenBy?.length ?? 0) > 0 && (
-            <p class="profile-warn">
-              <Icon name="warn" />
-              {i.hiddenByAnchors}
-            </p>
-          )}
-          {info && (
-            <div class="profile-stats">
-              <div>
-                <strong>{(info.segmentCount ?? 0).toLocaleString()}</strong>
-                <span>{i.statSegments}</span>
-              </div>
-              <div>
-                <strong>{(info.viewCount ?? 0).toLocaleString()}</strong>
-                <span>{i.statViews}</span>
-              </div>
-              <div>
-                <strong>{formatDuration(t, (info.minutesSaved ?? 0) * 60)}</strong>
-                <span>{i.statSaved}</span>
-              </div>
-            </div>
-          )}
+        </div>
+        {isOff && (
+          <p class="profile-warn bad" role="alert">
+            <Icon name="warn" />
+            {i.off.isOff(thisNet)}
+          </p>
+        )}
+        {(identity?.hiddenBy?.length ?? 0) > 0 && (
+          <p class="profile-warn">
+            <Icon name="warn" />
+            {i.hiddenByAnchors}
+          </p>
+        )}
+      </Stage>
+
+      <section class="group profile">
+        <div class="group-about">
+          <h2 class="group-title">{i.cardTitle}</h2>
+          <p class="group-hint">{i.cardHint}</p>
+        </div>
+        <div class="rows">
           <Row
             label={i.name}
             hint={
@@ -878,7 +917,7 @@ export function IdentitySection({ t, settings, notify, reload }: SectionProps) {
       </Group>
 
       {!isOff && (
-        <Group>
+        <Group title={i.off.section}>
           <Row
             label={i.off.row(thisNet)}
             hint={i.off.rowHint(thisNet, otherNetworks.length)}

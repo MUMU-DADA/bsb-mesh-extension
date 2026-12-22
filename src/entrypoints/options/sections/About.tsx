@@ -6,7 +6,7 @@ import { rulesInForce } from '../../../mesh/router';
 import { buildDiagnostics } from '../../../ui/diagnostics';
 import { Icon, Mark } from '../../../ui/kit';
 import { nodeState } from '../../../ui/node-state';
-import { Group, Row, type SectionProps } from './shared';
+import { Group, PageHead, Row, type SectionProps } from './shared';
 
 const LINKS = {
   homepage: 'https://mumu-dada.github.io/bsb-mesh-extension/',
@@ -69,16 +69,11 @@ export function AboutSection({ t, settings, meshStatus, notify }: SectionProps) 
 
   return (
     <>
-      <section class="group">
-        <div class="card about">
-          <Mark size={52} />
-          <div>
-            <strong>{t.common.appName}</strong>
-            <span>{t.common.tagline}</span>
-          </div>
-        </div>
-      </section>
-      <Group>
+      <div class="about">
+        <Mark size={72} />
+        <PageHead title={t.common.appName} lead={t.common.tagline} />
+      </div>
+      <Group title={a.thisCopy}>
         <Row label={a.version}>
           <span class="mono">{version}</span>
           <span class="tag" data-channel={channel}>
@@ -92,7 +87,7 @@ export function AboutSection({ t, settings, meshStatus, notify }: SectionProps) 
           <span>BSD 3-Clause</span>
         </Row>
       </Group>
-      <Group>
+      <Group title={a.links}>
         {(Object.keys(LINKS) as (keyof typeof LINKS)[]).map((key) => (
           <a class="row link" key={key} href={LINKS[key]} target="_blank" rel="noreferrer">
             <div class="row-text">
@@ -137,8 +132,8 @@ export function AboutSection({ t, settings, meshStatus, notify }: SectionProps) 
           {shown && <pre class="mono diag-text">{report()}</pre>}
         </div>
       </Group>
-      <Group>
-        <Row label={a.appeal} hint={a.appealHint}>
+      <Group title={a.appeal}>
+        <Row label={a.appealTo} hint={a.appealHint}>
           {consoleNode && (
             <a class="btn small" href={`${consoleNode.url}/council`} target="_blank" rel="noreferrer" data-governance>
               {a.openGovernance}

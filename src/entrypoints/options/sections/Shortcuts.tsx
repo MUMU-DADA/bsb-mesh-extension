@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { eventToKeybindString, type KeybindConfig } from '../../../core/keybinds';
-import { Group, Row, type SectionProps } from './shared';
+import { QuietPage, Row, type SectionProps } from './shared';
 
 const ORDER: readonly (keyof KeybindConfig)[] = [
   'skipOrPoi',
@@ -35,34 +35,31 @@ export function ShortcutsSection({ t, settings, save }: SectionProps) {
   }, [recording, settings.keybinds]);
 
   return (
-    <>
-      <p class="lead">{s.intro}</p>
-      <Group>
-        {ORDER.map((key) => {
-          const value = settings.keybinds[key];
-          const active = recording === key;
-          return (
-            <Row key={key} label={s.labels[key]}>
-              {value && !active && (
-                <button
-                  type="button"
-                  class="btn quiet small"
-                  onClick={() => void save({ keybinds: { ...settings.keybinds, [key]: '' } })}
-                >
-                  {s.clear}
-                </button>
-              )}
+    <QuietPage title={t.options.nav.shortcuts} lead={s.intro}>
+      {ORDER.map((key) => {
+        const value = settings.keybinds[key];
+        const active = recording === key;
+        return (
+          <Row key={key} label={s.labels[key]}>
+            {value && !active && (
               <button
                 type="button"
-                class={`keycap${active ? ' recording' : ''}${value ? '' : ' unset'}`}
-                onClick={() => setRecording(active ? null : key)}
+                class="btn quiet small"
+                onClick={() => void save({ keybinds: { ...settings.keybinds, [key]: '' } })}
               >
-                {active ? s.recording : value || s.unset}
+                {s.clear}
               </button>
-            </Row>
-          );
-        })}
-      </Group>
-    </>
+            )}
+            <button
+              type="button"
+              class={`keycap${active ? ' recording' : ''}${value ? '' : ' unset'}`}
+              onClick={() => setRecording(active ? null : key)}
+            >
+              {active ? s.recording : value || s.unset}
+            </button>
+          </Row>
+        );
+      })}
+    </QuietPage>
   );
 }

@@ -100,6 +100,11 @@ export interface MessageCatalog {
       about: string;
     };
     general: {
+      working: string;
+      workingHint: string;
+      paused: string;
+      languageLabel: string;
+      playerHint: string;
       enable: string;
       enableHint: string;
       language: string;
@@ -123,7 +128,7 @@ export interface MessageCatalog {
     };
     categories: {
       intro: string;
-      groups: { skip: string; highlight: string; chapter: string; full_label: string };
+      groups: { segments: string; marks: string; whole: string };
       onlyOn: (site: string) => string;
       changeColor: string;
       resetColor: string;
@@ -215,9 +220,34 @@ export interface MessageCatalog {
       joined: (name: string) => string;
       nodesOf: (name: string) => string;
       nodesOfMain: string;
+      /** The state of the network as the page's headline, and what the picture beside it shows. */
+      ready: string;
+      readyHint: (net: string, n: number) => string;
+      downHint: string;
+      networksHint: string;
+      nodesHint: string;
+      moreNodes: string;
+    };
+    /** The made-up video that shows what the settings do (`ui/sample-video.ts`). */
+    preview: {
+      video: string;
+      chapters: string[];
+      autoSkips: (minutes: number) => string;
+      means: Record<'manual_skip' | 'mute' | 'show_only', string>;
+      /** The word that follows a number of segments. */
+      pieces: (n: number) => string;
+      play: string;
+      pause: string;
+      undo: string;
+      skipped: (name: string) => string;
+      skip: (name: string) => string;
+      muted: (name: string) => string;
+      jump: (name: string) => string;
     };
     identity: {
       intro: string;
+      cardTitle: string;
+      cardHint: string;
       name: string;
       nameHint: string;
       nameDefault: string;
@@ -282,6 +312,7 @@ export interface MessageCatalog {
       };
       /** Switching the key off for the whole network. */
       off: {
+        section: string;
         /**
          * `net`: the network in use, as a sentence names it (`mainNet` / `named`). Retiring is a
          * matter of that network only: in the others the identity goes on as before.
@@ -354,6 +385,15 @@ export interface MessageCatalog {
       };
     };
     privacy: {
+      lead: string;
+      /** What a lookup gives away, shown with a made-up video: its number, the hash of it, the start. */
+      video: string;
+      hash: string;
+      sent: string;
+      many: string;
+      another: string;
+      factsTitle: string;
+      requestsTitle: string;
       facts: string[];
       reportSkips: string;
       reportSkipsHint: string;
@@ -363,6 +403,7 @@ export interface MessageCatalog {
       policy: string;
     };
     backup: {
+      lead: string;
       exportSettings: string;
       exportSettingsHint: string;
       exportBtn: string;
@@ -376,6 +417,8 @@ export interface MessageCatalog {
       invalidFile: string;
     };
     about: {
+      thisCopy: string;
+      links: string;
       version: string;
       /** Where this copy came from, next to the version. */
       channels: Record<ClientChannel, string>;
@@ -399,6 +442,7 @@ export interface MessageCatalog {
       hideDiagnostics: string;
       /** Bans and limits are not the developer's: whom to ask instead. */
       appeal: string;
+      appealTo: string;
       appealHint: string;
       openGovernance: string;
     };

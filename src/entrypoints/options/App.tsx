@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { getMessages, resolveLocale } from '../../i18n';
 import type { MeshStatusResponse } from '../../messaging/protocol';
 import { ask } from '../../messaging/channel';
 import { Announcements } from '../../ui/Announcements';
 import { createDefaultSettings, type ExtensionSettings } from '../../storage/schema';
-import { Icon, Mark, type IconName } from '../../ui/kit';
+import { Icon, Mark } from '../../ui/kit';
 import { AboutSection } from './sections/About';
 import { BackupSection } from './sections/Backup';
 import { CategoriesSection } from './sections/Categories';
@@ -16,24 +16,84 @@ import { PrivacySection } from './sections/Privacy';
 import { ShortcutsSection } from './sections/Shortcuts';
 import type { SectionProps } from './sections/shared';
 
+/** The sections in the order of the bar at the top: what one sets most often comes first. */
 const SECTIONS = [
-  { id: 'general', icon: 'sliders' },
-  { id: 'categories', icon: 'tags' },
-  { id: 'shortcuts', icon: 'keyboard' },
-  { id: 'creators', icon: 'heart' },
-  { id: 'network', icon: 'nodes' },
-  { id: 'identity', icon: 'user' },
-  { id: 'privacy', icon: 'shield' },
-  { id: 'backup', icon: 'archive' },
-  { id: 'about', icon: 'info' },
-] as const satisfies readonly { id: string; icon: IconName }[];
+  'general',
+  'categories',
+  'shortcuts',
+  'creators',
+  'network',
+  'identity',
+  'privacy',
+  'backup',
+  'about',
+] as const;
 
-type SectionId = (typeof SECTIONS)[number]['id'];
+type SectionId = (typeof SECTIONS)[number];
 
 /** The section the address names (`options.html#network`), or the first one. */
 function sectionFromHash(): SectionId {
   const wanted = window.location.hash.replace('#', '');
-  return SECTIONS.find((s) => s.id === wanted)?.id ?? 'general';
+  return SECTIONS.find((id) => id === wanted) ?? 'general';
+}
+
+/**
+ * The bar at the top: the sections are the chapters of one progress bar, and the play head stands on
+ * the open one. Opening another makes it jump there, the way the extension jumps over a segment.
+ */
+function Chapters(props: {
+  label: string;
+  names: Record<SectionId, string>;
+  open: SectionId;
+  onOpen: (id: SectionId) => void;
+}) {
+  const nav = useRef<HTMLElement>(null);
+  const head = useRef<HTMLElement>(null);
+  const { open, names } = props;
+
+  const place = (smooth: boolean) => {
+    const item = nav.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!item || !head.current) return;
+    head.current.style.transition = smooth ? '' : 'none';
+    head.current.style.transform = `translate(${item.offsetLeft + item.offsetWidth / 2}px, ${
+      item.offsetTop + item.offsetHeight
+    }px)`;
+    if (!smooth) void head.current.offsetWidth;
+    // (On a narrow window the bar scrolls: the open chapter comes into view.)
+    const bar = nav.current!;
+    const left = item.offsetLeft - 16;
+    const right = item.offsetLeft + item.offsetWidth + 16 - bar.clientWidth;
+    if (left < bar.scrollLeft) bar.scrollLeft = left;
+    else if (right > bar.scrollLeft) bar.scrollLeft = right;
+  };
+  const first = useRef(true);
+  useLayoutEffect(() => {
+    place(!first.current);
+    first.current = false;
+  }, [open]);
+  useLayoutEffect(() => place(false), [names]);
+  useEffect(() => {
+    const again = () => place(false);
+    window.addEventListener('resize', again);
+    return () => window.removeEventListener('resize', again);
+  }, []);
+
+  return (
+    <nav class="nav" aria-label={props.label} ref={nav as never}>
+      {SECTIONS.map((id) => (
+        <button
+          key={id}
+          type="button"
+          class={`nav-item${open === id ? ' active' : ''}`}
+          aria-current={open === id ? 'page' : undefined}
+          onClick={() => props.onOpen(id)}
+        >
+          {names[id]}
+        </button>
+      ))}
+      <i class="nav-head" ref={head as never} aria-hidden="true" />
+    </nav>
+  );
 }
 
 export function OptionsApp() {
@@ -105,42 +165,35 @@ export function OptionsApp() {
 
   return (
     <div class="options">
-      <aside class="side">
-        <div class="brand">
-          <Mark size={30} />
-          <div>
+      <header class="top">
+        <div class="top-in">
+          <div class="brand">
+            <Mark size={28} />
             <strong>{t.common.appName}</strong>
             <span>{t.popup.settings}</span>
           </div>
+          <Chapters
+            label={t.options.title}
+            names={t.options.nav}
+            open={section}
+            onOpen={go}
+          />
         </div>
-        <nav class="nav" aria-label={t.options.title}>
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              class={`nav-item${section === s.id ? ' active' : ''}`}
-              aria-current={section === s.id ? 'page' : undefined}
-              onClick={() => go(s.id)}
-            >
-              <Icon name={s.icon} />
-              <span>{t.options.nav[s.id]}</span>
-            </button>
-          ))}
-        </nav>
-      </aside>
+      </header>
 
       <main class="main">
         <Announcements t={t} />
-        <h1 class="page-title">{t.options.nav[section]}</h1>
-        {section === 'general' && <GeneralSection {...props} />}
-        {section === 'categories' && <CategoriesSection {...props} />}
-        {section === 'shortcuts' && <ShortcutsSection {...props} />}
-        {section === 'creators' && <CreatorsSection {...props} />}
-        {section === 'network' && <NetworkSection {...props} />}
-        {section === 'identity' && <IdentitySection {...props} />}
-        {section === 'privacy' && <PrivacySection {...props} />}
-        {section === 'backup' && <BackupSection {...props} />}
-        {section === 'about' && <AboutSection {...props} />}
+        <div class="page" key={section}>
+          {section === 'general' && <GeneralSection {...props} />}
+          {section === 'categories' && <CategoriesSection {...props} />}
+          {section === 'shortcuts' && <ShortcutsSection {...props} />}
+          {section === 'creators' && <CreatorsSection {...props} />}
+          {section === 'network' && <NetworkSection {...props} />}
+          {section === 'identity' && <IdentitySection {...props} />}
+          {section === 'privacy' && <PrivacySection {...props} />}
+          {section === 'backup' && <BackupSection {...props} />}
+          {section === 'about' && <AboutSection {...props} />}
+        </div>
       </main>
 
       {toast && (

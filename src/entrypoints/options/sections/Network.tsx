@@ -14,7 +14,8 @@ import { ask } from '../../../messaging/channel';
 import { ConfirmDialog, Dialog } from '../../../ui/Dialog';
 import { Icon, Switch } from '../../../ui/kit';
 import { nodeState, summarizeNetwork, type NodeState } from '../../../ui/node-state';
-import { Group, Row, type SectionProps } from './shared';
+import { NodeMap } from '../preview/NodeMap';
+import { Group, Row, Stage, type SectionProps } from './shared';
 
 const STATE_ORDER: Record<NodeState, number> = { ok: 0, idle: 1, fail: 2, needsAccess: 3, notUsed: 4 };
 const STATE_TONE: Record<NodeState, string> = {
@@ -54,6 +55,10 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
   const nameOf = (profile: NetworkProfile) =>
     isMainNetwork(profile.networkId) ? n.mainName : profile.name;
   const activeId = settings.activeNetwork.networkId;
+  /** The network in use as a sentence names it. */
+  const inSentence = isMainNetwork(activeId)
+    ? t.options.identity.off.mainNet
+    : t.options.identity.off.named(settings.activeNetwork.name);
   const networks = networksForDisplay(settings);
 
   const nodes = [...(meshStatus?.nodes ?? [])]
@@ -245,21 +250,54 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
   const net = summarizeNetwork(meshStatus?.nodes ?? [], settings);
   const netText =
     net.kind === 'ready'
-      ? t.popup.netReady(net.ready)
+      ? n.ready
       : net.kind === 'down'
         ? t.popup.netDown
         : net.kind === 'needsAccess'
           ? t.popup.netNeedsAccess
           : t.popup.netNone;
   const netTone = net.kind === 'ready' ? 'good' : net.kind === 'down' ? 'bad' : 'warn';
+  /** The picture shows the nodes that take part; those the user's choices leave out are in the list. */
+  const inUse = nodes
+    .filter(({ state }) => state !== 'notUsed')
+    .map(({ node, state }) => ({
+      node,
+      state,
+      name: node.nodeName || hostOf(node.url),
+      says:
+        state === 'ok' && node.rttMs !== null ? `${Math.round(node.rttMs)} ms` : stateText(node, state),
+    }));
 
   return (
     <>
-      <p class="lead">{n.intro}</p>
+      <Stage
+        title={t.options.nav.network}
+        lead={n.intro}
+        class="net-stage"
+        side={inUse.length > 0 ? <NodeMap nodes={inUse} /> : undefined}
+      >
+        <p class={`net-state ${netTone}`}>
+          <i>
+            <Icon name={netTone === 'good' ? 'check' : 'warn'} />
+          </i>
+          {netText}
+        </p>
+        {net.kind === 'ready' && (
+          <p class="hero-label">{n.readyHint(inSentence, net.ready)}</p>
+        )}
+        {net.kind === 'down' && <p class="hero-label">{n.downHint}</p>}
+        <button type="button" class="btn" disabled={checking} onClick={() => void recheck()}>
+          <Icon name="refresh" />
+          {checking ? n.checking : n.recheck}
+        </button>
+      </Stage>
 
       <section class="group" data-networks>
-        <h2 class="group-title">{n.networksTitle}</h2>
-        <div class="card">
+        <div class="group-about">
+          <h2 class="group-title">{n.networksTitle}</h2>
+          <p class="group-hint">{n.networksHint}</p>
+        </div>
+        <div class="rows">
           {networks.map((entry) => {
             const id = entry.profile.networkId;
             const main = isMainNetwork(id);
@@ -337,20 +375,13 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
       </section>
 
       <section class="group">
-        <h2 class="group-title">
-          {isMainNetwork(activeId) ? n.nodesOfMain : n.nodesOf(settings.activeNetwork.name)}
-        </h2>
-        <div class="group-head">
-          <span class={`net-sum ${netTone}`}>
-            <i class={`dot ${netTone}`} />
-            {netText}
-          </span>
-          <button type="button" class="btn small" disabled={checking} onClick={() => void recheck()}>
-            <Icon name="refresh" />
-            {checking ? n.checking : n.recheck}
-          </button>
+        <div class="group-about">
+          <h2 class="group-title">
+            {isMainNetwork(activeId) ? n.nodesOfMain : n.nodesOf(settings.activeNetwork.name)}
+          </h2>
+          <p class="group-hint">{n.nodesHint}</p>
         </div>
-        <div class="card">
+        <div class="rows">
           {nodes.length === 0 && <div class="row quiet-row">{n.empty}</div>}
           {nodes.map(({ node, state }) => {
             const pinned = settings.pinnedNodeUrl === node.url;
@@ -406,16 +437,16 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
               </div>
             );
           })}
+          {needsAccess && (
+            <p class="note warn">
+              <Icon name="warn" />
+              <span>{n.grantHint}</span>
+            </p>
+          )}
         </div>
-        {needsAccess && (
-          <p class="note warn">
-            <Icon name="warn" />
-            <span>{n.grantHint}</span>
-          </p>
-        )}
       </section>
 
-      <Group>
+      <Group title={n.moreNodes}>
         <Row label={n.community} hint={n.communityHint}>
           <Switch checked={settings.useCommunityNodes} label={n.community} onChange={setCommunity} />
         </Row>
@@ -444,12 +475,14 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
         </Row>
       </Group>
 
-      <details class="more">
-        <summary>
-          <Icon name="chevron" />
-          {n.advanced}
+      <details class="group more">
+        <summary class="group-about">
+          <span class="group-title">
+            {n.advanced}
+            <Icon name="chevron" />
+          </span>
         </summary>
-        <div class="card">
+        <div class="rows">
           <Row label={n.networkName}>
             <span class="mono">{settings.activeNetwork.name || MAINNET_PROFILE.name}</span>
           </Row>

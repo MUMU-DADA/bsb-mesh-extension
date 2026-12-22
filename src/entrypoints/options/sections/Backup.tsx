@@ -3,7 +3,7 @@ import { ask } from '../../../messaging/channel';
 import { ConfirmDialog } from '../../../ui/Dialog';
 import type { ExtensionSettings } from '../../../storage/schema';
 import { Icon } from '../../../ui/kit';
-import { downloadText, Group, Row, type SectionProps } from './shared';
+import { downloadText, QuietPage, Row, type SectionProps } from './shared';
 
 export function BackupSection({ t, settings, save, reload, notify, setSettings }: SectionProps) {
   const b = t.options.backup;
@@ -53,7 +53,7 @@ export function BackupSection({ t, settings, save, reload, notify, setSettings }
           onConfirm={() => void reset()}
         />
       )}
-      <Group>
+      <QuietPage title={t.options.nav.backup} lead={b.lead}>
         <Row label={b.exportSettings} hint={b.exportSettingsHint}>
           <button type="button" class="btn" onClick={exportSettings}>
             <Icon name="download" />
@@ -77,14 +77,12 @@ export function BackupSection({ t, settings, save, reload, notify, setSettings }
             />
           </label>
         </Row>
-      </Group>
-      <Group>
         <Row label={b.reset} hint={b.resetHint}>
           <button type="button" class="btn danger" onClick={() => setAsking(true)}>
             {b.resetBtn}
           </button>
         </Row>
-      </Group>
+      </QuietPage>
     </>
   );
 }

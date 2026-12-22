@@ -95,6 +95,11 @@ export const EN: MessageCatalog = {
       about: 'About',
     },
     general: {
+      working: 'Working',
+      workingHint: 'This is what the player looks like when you open a video.',
+      paused: 'Switched off',
+      languageLabel: 'Language of the extension',
+      playerHint: 'Flip a switch and the picture above follows.',
       enable: 'Use bsb-mesh',
       enableHint: 'When off, nothing is skipped and nothing is shown in the player.',
       language: 'Language',
@@ -121,10 +126,9 @@ export const EN: MessageCatalog = {
     categories: {
       intro: 'You decide what happens to each kind of segment. Click a colour to change it.',
       groups: {
-        skip: 'Segments',
-        highlight: 'Highlight',
-        chapter: 'Chapters',
-        full_label: 'Whole-video labels',
+        segments: 'Segments',
+        marks: 'Highlights and chapters',
+        whole: 'Whole-video labels',
       },
       onlyOn: (site) => `${site} only`,
       changeColor: 'Change colour',
@@ -224,8 +228,36 @@ export const EN: MessageCatalog = {
       joined: (name) => `Now using "${name}"`,
       nodesOf: (name) => `Nodes of ${name}`,
       nodesOfMain: 'Nodes of the main network',
+      ready: 'Network ready',
+      readyHint: (net, n) =>
+        `Using ${n === 1 ? '1 node' : `${n} nodes`} of ${net}. The closer to the middle, the faster it answers.`,
+      downHint:
+        'You may be offline, or the nodes are being maintained. They are used again as soon as they answer.',
+      networksHint: 'One at a time; switch whenever you like.',
+      nodesHint: 'The pin makes the extension use that one node only.',
+      moreNodes: 'More nodes',
+    },
+    preview: {
+      video: 'A bowl of noodles in twenty minutes',
+      chapters: ['Prep', 'Into the pot', 'Plating', 'Eating'],
+      autoSkips: (minutes) => `Skipped by itself in this ${minutes}-minute example`,
+      means: {
+        manual_skip: 'A button comes up; it is your click',
+        mute: 'Plays on, without the sound',
+        show_only: 'Plays on, marked on the progress bar',
+      },
+      pieces: (n) => (n === 1 ? 'segment' : 'segments'),
+      play: 'Play',
+      pause: 'Pause',
+      undo: 'Undo',
+      skipped: (name) => `Skipped “${name}”`,
+      skip: (name) => `Skip “${name}”`,
+      muted: (name) => `Muted “${name}”`,
+      jump: (name) => `Go to “${name}”`,
     },
     identity: {
+      cardTitle: 'Public profile',
+      cardHint: 'How others see you on the leaderboards.',
       intro:
         'No sign-up. Your identity is a key kept in this browser; what you submit and vote on is signed with it.',
       name: 'Name',
@@ -297,6 +329,7 @@ export const EN: MessageCatalog = {
         withoutBackup: 'Remove without a backup',
       },
       off: {
+        section: 'Retiring',
         row: (net) => `Retire this identity on ${net}`,
         rowHint: (net, others) =>
           `Tells ${net} that this key is no longer used. This cannot be undone.` +
@@ -369,6 +402,14 @@ export const EN: MessageCatalog = {
       },
     },
     privacy: {
+      lead: 'When it looks up segments, a node does not learn which video you are watching.',
+      video: 'The video you watch',
+      hash: 'Its hash, worked out in your browser',
+      sent: 'All a node gets is the beginning',
+      many: 'Many videos share the same beginning: a node cannot tell which one it is.',
+      another: 'Another video',
+      factsTitle: 'What is collected',
+      requestsTitle: 'What requests carry',
       facts: [
         'No account, no cookies read, no browsing history collected.',
         'Looking a video up sends only the first characters of a hash of its ID; many videos share them.',
@@ -385,6 +426,7 @@ export const EN: MessageCatalog = {
       policy: 'The full privacy policy',
     },
     backup: {
+      lead: 'Before you change computers or reinstall the browser, save the settings as a file. The keys of your identities are backed up separately, under Identity.',
       exportSettings: 'Export settings',
       exportSettingsHint: 'Saved as one file. The key is not in it.',
       exportBtn: 'Export',
@@ -398,6 +440,8 @@ export const EN: MessageCatalog = {
       invalidFile: 'This is not a settings file',
     },
     about: {
+      thisCopy: 'This extension',
+      links: 'Links',
       version: 'Version',
       channels: {
         dev: 'Test build',
@@ -426,6 +470,7 @@ export const EN: MessageCatalog = {
       showDiagnostics: 'Show what is copied',
       hideDiagnostics: 'Hide',
       appeal: 'Banned or limited?',
+      appealTo: 'Ask the operators of your network',
       appealHint:
         "That is not up to the developer. Bans are decided by the anchor nodes of your network together, limits are each node's own setting: ask their operators. The Governance page of a node's console lists the contacts they published.",
       openGovernance: 'Open the Governance page',

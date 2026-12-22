@@ -90,6 +90,11 @@ export const ZH_CN: MessageCatalog = {
       about: '关于',
     },
     general: {
+      working: '正在工作',
+      workingHint: '打开视频时，播放器里就是这样。',
+      paused: '已经关闭',
+      languageLabel: '界面语言',
+      playerHint: '拨动开关，上面的画面会跟着变。',
       enable: '启用 bsb-mesh',
       enableHint: '关闭后不跳过，也不在播放器里显示任何东西。',
       language: '语言',
@@ -116,10 +121,9 @@ export const ZH_CN: MessageCatalog = {
     categories: {
       intro: '每种片段怎么处理，由你决定。点色块可以换颜色。',
       groups: {
-        skip: '片段',
-        highlight: '高能点',
-        chapter: '章节',
-        full_label: '整片标签',
+        segments: '片段',
+        marks: '高能点和章节',
+        whole: '整片标签',
       },
       onlyOn: (site) => `仅 ${site}`,
       changeColor: '换颜色',
@@ -215,8 +219,34 @@ export const ZH_CN: MessageCatalog = {
       joined: (name) => `已切换到「${name}」`,
       nodesOf: (name) => `${name}的节点`,
       nodesOfMain: '主网的节点',
+      ready: '网络正常',
+      readyHint: (net, n) => `正在用${net}的 ${n} 个节点。离中间越近，回答得越快。`,
+      downHint: '可能是网络断了，或者节点在维护。恢复后会自动接着用。',
+      networksHint: '一次用一个，随时可以切换。',
+      nodesHint: '按下图钉，就只用那一个节点。',
+      moreNodes: '更多节点',
+    },
+    preview: {
+      video: '二十分钟，做一碗热汤面',
+      chapters: ['备料', '下锅', '出锅', '开吃'],
+      autoSkips: (minutes) => `这段 ${minutes} 分钟的示例视频，自动跳过`,
+      means: {
+        manual_skip: '出现按钮，点一下才跳',
+        mute: '照常播放，没有声音',
+        show_only: '照常播放，标在进度条上',
+      },
+      pieces: () => '段',
+      play: '播放',
+      pause: '暂停',
+      undo: '撤销',
+      skipped: (name) => `已跳过「${name}」`,
+      skip: (name) => `跳过「${name}」`,
+      muted: (name) => `已静音「${name}」`,
+      jump: (name) => `跳到「${name}」`,
     },
     identity: {
+      cardTitle: '公开的资料',
+      cardHint: '别人在社区排行榜上看到的你。',
       intro: '不用注册。你的身份是保存在这个浏览器里的一把密钥，投稿和投票都用它签名。',
       name: '昵称',
       nameHint: '昵称是公开的，所有人都能看到。',
@@ -285,6 +315,7 @@ export const ZH_CN: MessageCatalog = {
         withoutBackup: '不备份，直接移除',
       },
       off: {
+        section: '停用',
         row: (net) => `在${net}停用当前身份`,
         rowHint: (net, others) =>
           `向${net}声明这把密钥不再使用，停用后不能恢复。` +
@@ -353,6 +384,14 @@ export const ZH_CN: MessageCatalog = {
       },
     },
     privacy: {
+      lead: '查片段时，节点不知道你在看哪个视频。',
+      video: '你在看的视频',
+      hash: '在你的浏览器里算出的哈希',
+      sent: '发给节点的只有开头这几位',
+      many: '同一个开头对应很多视频，节点分不出是哪一个。',
+      another: '换一个视频',
+      factsTitle: '收集什么',
+      requestsTitle: '请求里带什么',
       facts: [
         '没有账号，不读取 Cookie，不收集浏览记录。',
         '查片段时，只发送视频编号哈希值的前几位，同一个前缀对应很多视频。',
@@ -367,6 +406,7 @@ export const ZH_CN: MessageCatalog = {
       policy: '隐私政策全文',
     },
     backup: {
+      lead: '换电脑或重装浏览器之前，先把设置存成文件。身份的密钥要在「身份」页另外备份。',
       exportSettings: '导出设置',
       exportSettingsHint: '保存成一个文件，不包含密钥。',
       exportBtn: '导出',
@@ -380,6 +420,8 @@ export const ZH_CN: MessageCatalog = {
       invalidFile: '这个文件不是有效的设置文件',
     },
     about: {
+      thisCopy: '这个扩展',
+      links: '链接',
       version: '版本',
       channels: {
         dev: '测试版',
@@ -407,6 +449,7 @@ export const ZH_CN: MessageCatalog = {
       showDiagnostics: '看看会复制什么',
       hideDiagnostics: '收起',
       appeal: '被封禁或限速了？',
+      appealTo: '找你所在网络的运营者',
       appealHint:
         '这不归开发者管。封禁由你所在网络的锚点节点共同决定，限速是各节点自己的设置：请找它们的运营者。节点控制台的「治理」页列出了他们公开的联系方式。',
       openGovernance: '打开「治理」页',
