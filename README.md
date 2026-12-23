@@ -1,3 +1,5 @@
+**English | [简体中文](README.zh-CN.md)**
+
 # bsb-mesh-extension
 
 Clean-room, native post-quantum multi-site browser extension for **[bsb-mesh](https://github.com/MUMU-DADA/bsb-mesh)** — supporting **Bilibili**, **YouTube**, and future video sites via a pluggable `SiteAdapter` architecture.
