@@ -187,6 +187,11 @@ export interface MeshPoolState {
    * before, when there was one network.
    */
   networkId?: string;
+  /**
+   * Made at random once and never sent anywhere. In a network with very many nodes it picks the few
+   * this browser keeps to (`nodesForGroup`).
+   */
+  salt?: string;
 }
 
 export const STORAGE_KEYS = {

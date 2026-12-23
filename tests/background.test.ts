@@ -1,6 +1,8 @@
 /** The background worker itself, with three made-up nodes: whom it asks, and what about. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hashPrefixLengthFor, videoIdHashPrefix } from '../src/core/hash';
 import { MAINNET_PROFILE } from '../src/core/networks';
+import type { MeshNodeRecord } from '../src/core/types';
 import type {
   ExtensionRequest,
   FetchSegmentsResponse,
@@ -15,7 +17,7 @@ vi.mock('../src/core/crypto', async (original) => ({
 }));
 
 const NODES = [1, 2, 3].map((n) => `https://bsb-mesh0${n}.mumudada.xyz`);
-const [A, , C] = NODES as [string, string, string];
+const [A, B, C] = NODES as [string, string, string];
 const MINUTE = 60_000;
 const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -126,6 +128,10 @@ const lookUp = (videoId: string, forceRefresh = false) =>
     actionTypes: [],
     forceRefresh,
   }) as Promise<FetchSegmentsResponse>;
+const groupOf = async (videoId: string) =>
+  (await videoIdHashPrefix(videoId, hashPrefixLengthFor('Bilibili'))).prefix;
+const record = (node: string): MeshNodeRecord =>
+  (stored.get(STORAGE_KEYS.MESH_POOL) as MeshPoolState).nodes.find((n) => n.url === node)!;
 const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
 /** From now on this node is the quickest by far. */
 const quickest = (node: string) => {
@@ -141,33 +147,144 @@ const submit = (videoId: string) =>
     segments: [{ segment: [1, 2], category: 'sponsor', actionType: 'skip' }],
   }) as Promise<SubmitSegmentsResponse>;
 
+/** Some videos of which this node's groups are. */
+async function videosOf(node: string, count: number, tag = 'v'): Promise<string[]> {
+  const found: string[] = [];
+  for (let i = 0; found.length < count; i += 1) {
+    const videoId = `BV-${tag}-${i}`;
+    if ((await lookUp(videoId)).nodeUrl === node) found.push(videoId);
+  }
+  await quiet();
+  asked = [];
+  return found;
+}
+
 describe('after the user submitted a segment', () => {
   it('looks the video up where the segment went, and past every cache', async () => {
+    const [mine] = (await videosOf(C, 1)) as [string];
+    // The submission goes to the quickest node. The one the video belongs to may not have heard of it.
     quickest(A);
-    await lookUp('BV-mine');
-    expect(await submit('BV-mine')).toMatchObject({ ok: true, nodeUrl: A });
-    // Another node has become quicker, but it may not have heard of the segment yet.
-    quickest(C);
+    expect(await submit(mine)).toMatchObject({ ok: true, nodeUrl: A });
     asked = [];
-    expect((await lookUp('BV-mine', true)).nodeUrl).toBe(A);
+    expect((await lookUp(mine, true)).nodeUrl).toBe(A);
     const again = asked.find((a) => a.what === 'segments')!;
     // The address is one nobody has used: neither the browser nor the edge cache has an answer to it.
     expect(again.query).toMatch(/^\?now=\d+$/);
     // The same for its cover in a list, should it be a label for the whole video.
     const covers = { type: 'FETCH_VIDEO_LABELS' as const, service: 'Bilibili' as const };
-    await send({ ...covers, videoIds: ['BV-mine', 'BV-other'] });
-    const [cover, other] = asked.filter((a) => a.what === 'labels').map((a) => a.query);
-    expect(cover).toMatch(/^\?actionType=full&now=\d+$/);
-    expect(other).toBe('?actionType=full');
+    await send({ ...covers, videoIds: [mine, 'BV-other'] });
+    const [cover, other] = asked.filter((a) => a.what === 'labels');
+    expect(cover!.node).toBe(A);
+    expect(cover!.query).toMatch(/^\?actionType=full&now=\d+$/);
+    expect(other!.query).toBe('?actionType=full');
     // Every other lookup asks with the same address as everybody.
     later(MINUTE);
     await lookUp('BV-other');
     expect(asked.at(-1)).toMatchObject({ query: '' });
     // Two minutes later all nodes have it.
     later(2 * MINUTE);
-    quickest(C);
     asked = [];
-    expect((await lookUp('BV-mine')).nodeUrl).toBe(C);
+    expect((await lookUp(mine)).nodeUrl).toBe(C);
     expect(asked.map((a) => a.query)).toEqual(['', '']);
+  });
+});
+
+describe('sharing the lookups out among the nodes', () => {
+  it('looks videos up at the nodes of their groups, and notes what each of them did', async () => {
+    const before = new Map(NODES.map((node) => [node, record(node).lookups?.length ?? 0]));
+    const videos = ['BV-1', 'BV-2', 'BV-3', 'BV-4', 'BV-5', 'BV-6', 'BV-7'];
+    await Promise.all(videos.map((videoId) => lookUp(videoId)));
+    await quiet();
+    for (const videoId of videos) {
+      const group = await groupOf(videoId);
+      const about = asked.filter((a) => a.group === group);
+      // Once for the segments and once for the locked categories, both at the same node.
+      expect(about.map((a) => a.what).sort()).toEqual(['locks', 'segments']);
+      expect(new Set(about.map((a) => a.node)).size).toBe(1);
+    }
+    expect(new Set(asked.map((a) => a.node))).toEqual(new Set(NODES));
+    // All seven answers came in at the same moment, and none of them is missing in the records.
+    for (const node of NODES) {
+      const here = asked.filter((a) => a.node === node && a.what === 'segments').length;
+      expect(record(node).lookups).toHaveLength(Math.min(5, before.get(node)! + here));
+    }
+  });
+
+  it('leaves a node out that fails, and takes it back when it answers again, in passing', async () => {
+    const videos = await videosOf(B, 4);
+    const others = await videosOf(A, 4, 'w');
+    down.add(B);
+    later(MINUTE * 5);
+    // The one who finds out is answered by another node.
+    expect((await lookUp(videos[0]!)).ok).toBe(true);
+    await quiet();
+    expect(record(B).consecutiveFailures).toBe(1);
+    asked = [];
+    expect((await lookUp(videos[1]!)).nodeUrl).not.toBe(B);
+    await quiet();
+    expect(asked.some((a) => a.node === B)).toBe(false);
+
+    // Its rest is over, but it is still down: that costs nobody any time.
+    later(MINUTE);
+    const answered = await lookUp(videos[2]!);
+    expect(answered.nodeUrl).not.toBe(B);
+    expect(asked[0]!.node).toBe(answered.nodeUrl);
+    await quiet();
+    expect(asked.filter((a) => a.node === B).map((a) => a.what)).toEqual(['network']);
+    expect(record(B).consecutiveFailures).toBe(2);
+
+    // Up again: another video's lookup brings it back.
+    down.clear();
+    later(MINUTE);
+    asked = [];
+    expect((await lookUp(others[0]!, true)).nodeUrl).toBe(A);
+    await quiet();
+    expect(asked.filter((a) => a.node === B).map((a) => a.what)).toEqual(['network', 'segments']);
+    expect(record(B)).toMatchObject({ consecutiveFailures: 0, cooldownUntil: 0 });
+    expect((await lookUp(videos[3]!, true)).nodeUrl).toBe(B);
+  });
+
+  it('asks about the covers of a page at several nodes, each group once', async () => {
+    const videoIds = Array.from({ length: 30 }, (_, i) => `BV-cover-${i}`);
+    down.add(C);
+    const answered = (await send({ type: 'FETCH_VIDEO_LABELS', service: 'Bilibili', videoIds })) as {
+      labels: Record<string, unknown>;
+    };
+    await quiet();
+    // One node is down: its covers are answered by the others, and it is not asked for each of them.
+    expect(Object.keys(answered.labels)).toHaveLength(30);
+    const labels = asked.filter((a) => a.what === 'labels');
+    expect(labels.filter((a) => a.node === C).length).toBeLessThanOrEqual(6);
+    expect(labels.filter((a) => a.node === A).length).toBeGreaterThan(5);
+    expect(labels.filter((a) => a.node === B).length).toBeGreaterThan(5);
+    expect(labels.filter((a) => a.node !== C)).toHaveLength(30);
+    expect(record(C).consecutiveFailures).toBe(1);
+    expect(record(A).consecutiveFailures).toBe(0);
+  });
+
+  it('reports a skip to the node that was asked about the video', async () => {
+    const [video] = await videosOf(C, 1);
+    quickest(A);
+    const skip = { type: 'RECORD_LOCAL_SKIP' as const, savedSeconds: 3, uuid: 'u', service: 'Bilibili' as const };
+    await send({ ...skip, videoId: video! });
+    // (A page that was opened before the extension was updated does not say which video it was.)
+    await send(skip);
+    await quiet();
+    expect(asked).toMatchObject([
+      { node: C, what: 'views' },
+      { node: A, what: 'views' },
+    ]);
+  });
+
+  it('knows what to do with a list of nodes stored by an earlier version', async () => {
+    const pool = stored.get(STORAGE_KEYS.MESH_POOL) as MeshPoolState;
+    delete pool.salt;
+    for (const n of pool.nodes) {
+      delete n.lookups;
+      n.rttMs = n.url === A ? 80 : null;
+    }
+    const used = new Set<string | undefined>();
+    for (let i = 0; i < 12; i += 1) used.add((await lookUp(`BV-old-${i}`)).nodeUrl);
+    expect(used).toEqual(new Set(NODES));
   });
 });

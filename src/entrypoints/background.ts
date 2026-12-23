@@ -73,6 +73,7 @@ import {
 } from '../core/statements';
 import type {
   LocalStats,
+  MeshNodeListing,
   MeshNodeRecord,
   SegmentCategory,
   ServiceName,
@@ -133,7 +134,10 @@ import {
   mergeNodeListing,
   normalizeNodeUrl,
   isVouchedFor,
+  nodesForGroup,
+  nodeToTryAgain,
   rankNodesForRequest,
+  recordLookup,
   recordNodeFailure,
   recordNodeSuccess,
   SNAPSHOT_MAX_AGE_MS,
@@ -250,6 +254,7 @@ const segmentCache = new Map<string, CachedSegmentPayload>();
 const inFlightSegmentQueries = new Map<string, Promise<FetchSegmentsResponse>>();
 let listingInFlight: Promise<MeshPoolState> | null = null;
 let announcementsInFlight: Promise<AnnouncementState> | null = null;
+let tryAgainInFlight: Promise<void> | null = null;
 
 /**
  * The node that took the user's last submission for a group of videos (`service/prefix`). The others
@@ -663,6 +668,7 @@ async function loadPool(settings: ExtensionSettings): Promise<MeshPoolState> {
     nodes: await markAccess([...byUrl.values()]),
     lastDiscoveryAt: raw?.lastDiscoveryAt ?? 0,
     networkId,
+    salt: raw?.salt,
   };
 }
 
@@ -674,11 +680,36 @@ async function savePool(pool: MeshPoolState): Promise<void> {
   await browser.storage.local.set({ [STORAGE_KEYS.MESH_POOL]: pool });
 }
 
-async function updateNodeInPool(updated: MeshNodeRecord): Promise<void> {
-  const settings = await loadSettings();
-  const pool = await loadPool(settings);
-  const nodes = pool.nodes.map((n) => (n.url === updated.url ? updated : n));
-  await savePool({ ...pool, nodes });
+/**
+ * Everything that changes the list of nodes takes its turn here, one after another: several nodes can
+ * answer at the same moment, and each change has to be made to the list as it is by then. Otherwise
+ * the last one to be written would undo the others. `change` must not wait for a node.
+ */
+let poolTurns: Promise<unknown> = Promise.resolve();
+function changePool(
+  change: (pool: MeshPoolState) => MeshPoolState | Promise<MeshPoolState>,
+): Promise<MeshPoolState> {
+  const run = poolTurns.then(async () => {
+    const next = await change(await loadPool(await loadSettings()));
+    await savePool(next);
+    return next;
+  });
+  poolTurns = run.catch(() => undefined);
+  return run;
+}
+
+type NodeNote = (node: MeshNodeRecord) => MeshNodeRecord;
+
+/** Writes down what requests showed about nodes (by address). */
+function noteNodes(notes: ReadonlyMap<string, NodeNote>): Promise<MeshPoolState> {
+  return changePool((pool) => ({
+    ...pool,
+    nodes: pool.nodes.map((n) => notes.get(n.url)?.(n) ?? n),
+  }));
+}
+
+function noteNode(url: string, note: NodeNote): Promise<MeshPoolState> {
+  return noteNodes(new Map([[url, note]]));
 }
 
 function rank(
@@ -702,14 +733,19 @@ function justSubmittedTo(service: ServiceName, prefix: string): string | undefin
   return last && last.until >= Date.now() ? last.url : undefined;
 }
 
-/** Whom to ask about one group of videos (`ranked`: `rank`), best first. */
+/**
+ * Whom to ask about one group of videos (`ranked`: `rank`), best first. Every group has a node of
+ * its own (`nodesForGroup`), except shortly after the user submitted something for it.
+ */
 function rankForGroup(
+  pool: MeshPoolState,
   ranked: readonly MeshNodeRecord[],
   service: ServiceName,
   prefix: string,
 ): MeshNodeRecord[] {
+  const order = nodesForGroup(ranked, `${service}/${prefix}`, { salt: pool.salt });
   const knows = justSubmittedTo(service, prefix);
-  return [...ranked.filter((n) => n.url === knows), ...ranked.filter((n) => n.url !== knows)];
+  return [...order.filter((n) => n.url === knows), ...order.filter((n) => n.url !== knows)];
 }
 
 /**
@@ -730,35 +766,34 @@ async function refreshNodeListingInternal(): Promise<MeshPoolState> {
     allowCommunity: false,
   }).sort((a, b) => Number(b.source !== 'listed') - Number(a.source !== 'listed'));
 
-  let nodes = pool.nodes;
-  let listed = false;
+  const notes = new Map<string, NodeNote>();
+  let listing: MeshNodeListing | null = null;
   for (const candidate of askable.slice(0, 3)) {
+    notes.set(candidate.url, (node) => recordNodeFailure(node, now));
     try {
       const { data, rttMs } = await fetchNodeListing(candidate.url, { timeoutMs: 6_000 });
-      if (expected && data.network_id !== expected) {
-        nodes = nodes.map((n) => (n.url === candidate.url ? recordNodeFailure(n, now) : n));
-        continue;
-      }
-      nodes = await markAccess(
-        mergeNodeListing(nodes, data, now).map((n) =>
-          n.url === candidate.url ? recordNodeSuccess(n, rttMs, now) : n,
-        ),
-      );
-      listed = true;
+      if (expected && data.network_id !== expected) continue;
+      notes.set(candidate.url, (node) => recordNodeSuccess(node, rttMs, now));
+      listing = data;
       break;
     } catch {
-      nodes = nodes.map((n) => (n.url === candidate.url ? recordNodeFailure(n, now) : n));
+      // The next one.
     }
   }
 
-  const nextPool: MeshPoolState = {
-    nodes,
-    // A failed attempt is not repeated at once: the next one is due in a tenth of the usual time.
-    lastDiscoveryAt: listed ? now : now - LISTING_MAX_AGE_MS + LISTING_MAX_AGE_MS / 10,
-    networkId: pool.networkId,
-  };
-  await savePool(nextPool);
-  if (listed) {
+  const nextPool = await changePool(async (latest) => {
+    // (The user may have gone to another network meanwhile.)
+    if (latest.networkId !== pool.networkId) return latest;
+    const nodes = listing ? mergeNodeListing(latest.nodes, listing, now) : latest.nodes;
+    return {
+      ...latest,
+      nodes: await markAccess(nodes.map((n) => notes.get(n.url)?.(n) ?? n)),
+      // A failed attempt is not repeated at once: the next one is due in a tenth of the usual time.
+      lastDiscoveryAt: listing ? now : now - LISTING_MAX_AGE_MS + LISTING_MAX_AGE_MS / 10,
+      salt: latest.salt ?? crypto.randomUUID(),
+    };
+  });
+  if (listing) {
     // The announcements come along with the list: both from the edge cache, a few times a day.
     void refreshAnnouncements();
   }
@@ -923,20 +958,12 @@ async function probeNode(
   const now = Date.now();
   try {
     const { data } = await fetchMeshNetwork(node.url, { timeoutMs: 6_000 });
-    const updated = applyNetworkSnapshot(
-      node,
-      data,
-      settings.activeNetwork.networkId || undefined,
-      now,
-    );
-    if (!updated) {
-      await updateNodeInPool(recordNodeFailure(node, now));
-      return null;
-    }
-    await updateNodeInPool(updated);
-    return updated;
+    const withAnswer = (n: MeshNodeRecord) =>
+      applyNetworkSnapshot(n, data, settings.activeNetwork.networkId || undefined, now);
+    await noteNode(node.url, (n) => withAnswer(n) ?? recordNodeFailure(n, now));
+    return withAnswer(node);
   } catch {
-    await updateNodeInPool(recordNodeFailure(node, now));
+    await noteNode(node.url, (n) => recordNodeFailure(n, now));
     return null;
   }
 }
@@ -1055,8 +1082,7 @@ async function handleFetchVideoLabels(
     pool = await refreshNodeListing();
     ranked = rank(pool, settings, msg.service, 'read');
   }
-  const nodes = ranked.slice(0, 2);
-  if (nodes.length === 0) {
+  if (ranked.length === 0) {
     return { ok: Object.keys(labels).length > 0, labels, error: (await texts()).errors.noNode };
   }
 
@@ -1069,7 +1095,7 @@ async function handleFetchVideoLabels(
     const running = labelGroupsInFlight.get(key);
     if (running) return running;
     const task = (async () => {
-      for (const node of rankForGroup(nodes, msg.service, prefix)) {
+      for (const node of rankForGroup(pool, ranked, msg.service, prefix).slice(0, 3)) {
         // (A node that just failed is not waited for again by every other cover of the page.)
         if (failed.has(node.url)) continue;
         try {
@@ -1112,11 +1138,10 @@ async function handleFetchVideoLabels(
   };
   await Promise.all(Array.from({ length: Math.min(LABEL_ASKS_AT_ONCE, toAsk.length) }, worker));
 
-  for (const node of nodes) {
-    const rtt = answered.get(node.url);
-    if (rtt !== undefined) void updateNodeInPool(recordNodeSuccess(node, rtt));
-    else if (failed.has(node.url)) void updateNodeInPool(recordNodeFailure(node));
-  }
+  const notes = new Map<string, NodeNote>();
+  for (const url of failed) notes.set(url, (node) => recordNodeFailure(node));
+  for (const [url, rtt] of answered) notes.set(url, (node) => recordNodeSuccess(node, rtt));
+  if (notes.size > 0) void noteNodes(notes);
   return { ok: true, labels };
 }
 
@@ -1167,7 +1192,7 @@ async function handleFetchSegments(
 
     let lastError = 'All candidate nodes failed';
     const { prefix } = await videoIdHashPrefix(msg.videoId, hashPrefixLengthFor(msg.service));
-    for (const candidate of rankForGroup(ranked, msg.service, prefix).slice(0, 3)) {
+    for (const candidate of rankForGroup(pool, ranked, msg.service, prefix).slice(0, 3)) {
       try {
         const [{ segments, rttMs }, lockedCategories] = await Promise.all([
           fetchSegmentsByHash(
@@ -1185,7 +1210,8 @@ async function handleFetchSegments(
         ]);
 
         const allVotes = await loadUserVotesMap();
-        void updateNodeInPool(recordNodeSuccess(candidate, rttMs));
+        void noteNode(candidate.url, (node) => recordLookup(node, rttMs));
+        tryOneAgain(pool, ranked, candidate, settings, msg);
 
         const result: FetchSegmentsResponse = {
           ok: true,
@@ -1204,7 +1230,7 @@ async function handleFetchSegments(
         return result;
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
-        void updateNodeInPool(recordNodeFailure(candidate));
+        void noteNode(candidate.url, (node) => recordNodeFailure(node));
       }
     }
     return { ok: false, segments: [], lockedCategories: [], error: lastError };
@@ -1216,6 +1242,39 @@ async function handleFetchSegments(
   } finally {
     inFlightSegmentQueries.delete(cacheKey);
   }
+}
+
+/**
+ * After `answeredBy` answered a lookup: is it another node's turn that was left out so far, because
+ * it had failed, was not ready or too slow (`nodeToTryAgain`)? Then it is asked the same. The user
+ * does not wait for it.
+ */
+function tryOneAgain(
+  pool: MeshPoolState,
+  ranked: readonly MeshNodeRecord[],
+  answeredBy: MeshNodeRecord,
+  settings: ExtensionSettings,
+  { service, videoId }: { service: ServiceName; videoId: string },
+): void {
+  const node = nodeToTryAgain(ranked, { salt: pool.salt });
+  if (!node || node.url === answeredBy.url || tryAgainInFlight) return;
+  tryAgainInFlight = (async () => {
+    // (What it says about itself comes first: whether it is ready. That also opens the connection, so
+    // that the time of the lookup can be compared with the other nodes'.)
+    const said = await probeNode(node, settings);
+    if (!said?.established) return;
+    try {
+      const all = { categories: [], actionTypes: [] };
+      const { rttMs } = await fetchSegmentsByHash(node.url, service, videoId, all, undefined, false);
+      await noteNode(node.url, (n) => recordLookup(n, rttMs));
+    } catch {
+      await noteNode(node.url, (n) => recordNodeFailure(n));
+    }
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      tryAgainInFlight = null;
+    });
 }
 
 /**
@@ -1231,7 +1290,10 @@ async function handleFetchLockReasons(
   }
   const settings = await loadSettings();
   const pool = await loadPool(settings);
-  for (const candidate of rank(pool, settings, msg.service, 'read').slice(0, 2)) {
+  // (The node that was asked about this video's group before: no further one needs to learn its ID.)
+  const { prefix } = await videoIdHashPrefix(msg.videoId, hashPrefixLengthFor(msg.service));
+  const ranked = rank(pool, settings, msg.service, 'read');
+  for (const candidate of rankForGroup(pool, ranked, msg.service, prefix).slice(0, 2)) {
     try {
       const lockReasons = await fetchLockReasons(
         candidate.url,
@@ -1965,7 +2027,11 @@ async function handleDeactivateIdentity(nextKeyId?: string): Promise<BasicAction
   return { ok: false, error: lastError };
 }
 
-async function handleReportSkipView(uuid: string, service?: ServiceName): Promise<void> {
+async function handleReportSkipView(
+  uuid: string,
+  service: ServiceName | undefined,
+  videoId: string | undefined,
+): Promise<void> {
   const settings = await loadSettings();
   if (!settings.trackSkipViews) {
     return;
@@ -1975,7 +2041,13 @@ async function handleReportSkipView(uuid: string, service?: ServiceName): Promis
     return;
   }
   const pool = await loadPool(settings);
-  const candidate = rank(pool, settings, service ?? 'Bilibili', 'read')[0];
+  let ranked = rank(pool, settings, service ?? 'Bilibili', 'read');
+  if (service && videoId) {
+    // (The node that was asked about this video's group: no further one gets to know the segment.)
+    const { prefix } = await videoIdHashPrefix(videoId, hashPrefixLengthFor(service));
+    ranked = rankForGroup(pool, ranked, service, prefix);
+  }
+  const candidate = ranked[0];
   if (!candidate) return;
   await reportSkippedSegment(candidate.url, uuid, { withoutOrigin: isFirefoxFamily() }).catch(
     () => undefined,
@@ -2001,26 +2073,22 @@ async function refreshForDisplay(): Promise<MeshPoolState> {
     }).map((n) => n.url),
   );
   const now = Date.now();
-  const nodes = await Promise.all(
-    pool.nodes.map(async (node) => {
-      if (!inUse.has(node.url)) return node;
+  const notes = new Map<string, NodeNote>();
+  await Promise.all(
+    [...inUse].map(async (url) => {
       try {
-        const { data, rttMs } = await fetchMeshNetwork(node.url, { timeoutMs: 6_000 });
-        const updated = applyNetworkSnapshot(
-          node,
-          data,
-          settings.activeNetwork.networkId || undefined,
-          now,
-        );
-        return updated ? recordNodeSuccess(updated, rttMs, now) : recordNodeFailure(node, now);
+        const { data, rttMs } = await fetchMeshNetwork(url, { timeoutMs: 6_000 });
+        notes.set(url, (node) => {
+          const id = settings.activeNetwork.networkId || undefined;
+          const updated = applyNetworkSnapshot(node, data, id, now);
+          return updated ? recordNodeSuccess(updated, rttMs, now) : recordNodeFailure(node, now);
+        });
       } catch {
-        return recordNodeFailure(node, now);
+        notes.set(url, (node) => recordNodeFailure(node, now));
       }
     }),
   );
-  const nextPool = { ...pool, nodes };
-  await savePool(nextPool);
-  return nextPool;
+  return noteNodes(notes);
 }
 
 /** Reads the fingerprints of the nodes in use and compares them, when the user asks for it. */
@@ -2040,8 +2108,14 @@ async function compareNodeRoots(): Promise<ConsensusResponse> {
       }
     }),
   );
-  const byUrl = new Map(sampled.map((n) => [n.url, n]));
-  await savePool({ ...pool, nodes: pool.nodes.map((n) => byUrl.get(n.url) ?? n) });
+  await noteNodes(
+    new Map(
+      sampled.map(({ url, globalRootXor, siteRootsXor }) => [
+        url,
+        (node) => ({ ...node, globalRootXor, siteRootsXor }),
+      ]),
+    ),
+  );
   return evaluateRootConsensus(sampled);
 }
 
@@ -2126,8 +2200,7 @@ async function nativeIdentity(service: ServiceName | undefined): Promise<NativeI
 async function afterNetworkChange(): Promise<void> {
   segmentCache.clear();
   labelGroupCache.clear();
-  const settings = await loadSettings();
-  await savePool({ nodes: [], lastDiscoveryAt: 0, networkId: settings.activeNetwork.networkId });
+  await changePool(({ networkId }) => ({ nodes: [], lastDiscoveryAt: 0, networkId }));
   void refreshNodeListing();
   // (The toolbar button counts the announcements of the network in use.)
   void loadAnnouncements()
@@ -2412,7 +2485,7 @@ export default defineBackground(() => {
         return (async (): Promise<LocalStats> => {
           const stats = await recordLocalSkip(message.savedSeconds);
           if (message.uuid) {
-            void handleReportSkipView(message.uuid, message.service);
+            void handleReportSkipView(message.uuid, message.service, message.videoId);
           }
           return stats;
         })();
@@ -2447,11 +2520,10 @@ export default defineBackground(() => {
           const nextCustom = settings.customNodes.filter((u) => u !== norm);
           const nextPinned = settings.pinnedNodeUrl === norm ? null : settings.pinnedNodeUrl;
           await saveSettings({ ...settings, customNodes: nextCustom, pinnedNodeUrl: nextPinned });
-          const pool = await loadPool(settings);
-          await savePool({
+          await changePool((pool) => ({
             ...pool,
             nodes: pool.nodes.filter((n) => n.url !== norm),
-          });
+          }));
           return { ok: true };
         })();
 

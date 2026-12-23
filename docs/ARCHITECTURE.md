@@ -4,7 +4,7 @@
 
 1. **Clean-room & BSD-3-Clause**: Independent TypeScript implementation built specifically for `bsb-mesh`.
 2. **Native Post-Quantum Identity First**: Uses `bsb-mesh` Suite-1 (`Ed25519 + ML-DSA-44`, FIPS 204) local keys exclusively — private seeds never leave the browser, and all writes go to `/mesh/v1/events` and `/mesh/v1/profiles` with local RFC 8785 JCS + PoW + hybrid signatures. The browser can hold several identities (`storage/keyring.ts`, at most 12): the user switches between them and downloads any key, and a new or imported one is added without replacing another. The list lives in its own storage entry, only the background worker reads it, and scripts in video pages are shut out of the extension's storage where the browser allows it.
-3. **True Mesh Client**: Never lock users to a single static server URL. Take the addresses from `/mesh/v1/nodes`, pin `network_id`, route reads to fast edge-cached nodes, route native writes to healthy non-surging nodes, and compare the nodes' root hashes on request. Nothing is asked on a timer: the list is renewed while the extension is in use, a node is asked about itself right before a write.
+3. **True Mesh Client**: Never lock users to a single static server URL. Take the addresses from `/mesh/v1/nodes`, pin `network_id`, share the reads out among the nodes ([Which Node Is Asked](#which-node-is-asked)), route native writes to healthy non-surging nodes, and compare the nodes' root hashes on request. Nothing is asked on a timer: the list is renewed while the extension is in use, a node is asked about itself right before a write.
    Nor to one network: the main network is the one the extension knows when installed, and the user can join any other bsb-mesh network by the address of one of its nodes and switch between them, one in use at a time (`core/networks.ts`). The identity is the same in every network; its name, introduction and picture follow it to a network the first time it writes there (`core/profile-sync.ts`).
 4. **Site-Agnostic Core**: Keep Bilibili, YouTube, and future video sites strictly isolated inside `src/sites/<site>/` adapters.
 5. **Minimal Permissions**: Rely on `bsb-mesh` public CORS headers for dynamic HTTPS peer discovery so the extension never asks for `<all_urls>`.
@@ -21,6 +21,18 @@
 | `src/messaging/` | Typed message protocol between Content Scripts, Popup, Options, and Background Worker. `channel.ts` is the only place that sends or answers a message (`ask`, `askTab`, `answerWith`): Chrome and Edge before 148 drop an answer that a listener returns as a Promise, so listeners answer through `sendResponse` (`tests/channel.test.ts` keeps it that way) |
 | `src/i18n/` | One catalog per language (`zh-CN.ts`, `en.ts`) of the type in `catalog.ts`; `index.ts` picks the language: the user's choice, else the browser's (`auto`) |
 | `src/entrypoints/` | WXT entrypoints: `background.ts`, per-site `*.content.ts`, `popup/`, `options/` (one file per section in `options/sections/`). The settings page has the look of the network's console: the sections are the chapters of the bar at the top, and a page with something to show opens with a dark stage (`Stage` in `sections/shared.tsx`), whose colours live in `options/style.css` alone. What stands on a stage is in `options/preview/`: `SamplePage.tsx` (a small video page that follows the switches of the general section), `SampleBar.tsx` (the made-up video as a progress bar, played with the user's settings; it stays in view while the user goes down the categories), `NodeMap.tsx` (the nodes in use by the time they take to answer). None of them asks a node or a site anything |
+
+## Which Node Is Asked
+
+`rankNodesForRequest` (`mesh/router.ts`) says which nodes can be used, `nodesForGroup` which of them is asked about a video. None of it is made for a certain number of nodes or for the main network: it is the same for one node and for thirty, in every network the user joins.
+
+- **Every group of videos (site and hash prefix) has one node**, by a draw that comes out nearly the same in all browsers that know the same nodes. So the edge cache in front of a node keeps its hits, and when a node joins or leaves only its own groups change hands.
+- **Nodes that are equally quick get equal parts.** A node gets half as much for every 200 ms one waits longer for it, and nothing beyond 600 ms. What counts is the middle one of its last five video lookups, once there are three.
+- **Community nodes** take part only if the user switched them on. Then they get no more than the vouched ones together, however many they are, and if one does not answer, a vouched one is next. A node the user pinned is asked about everything.
+- **A node that failed, is not ready or is too slow** is left out. After another node has answered a video lookup it is asked again in passing: 15 seconds to 10 minutes after a failure, 15 minutes otherwise. Nobody waits for it.
+- **After a submission** the group is looked up for two minutes at the node that took it: the others hear of it some seconds later.
+- Of more than eight nodes each browser uses eight, which chance picked once (`salt` in the list of nodes, never sent anywhere).
+- The covers of a list, locked categories and their reasons, and skip counts go to the node of the video's group. Submissions and votes go to the node that asks for the least proof of work, then the quickest.
 
 ## Updates
 

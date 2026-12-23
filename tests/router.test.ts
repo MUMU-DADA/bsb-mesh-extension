@@ -6,8 +6,11 @@ import {
   createSeedNodeRecord,
   evaluateRootConsensus,
   mergeNodeListing,
+  nodesForGroup,
+  nodeToTryAgain,
   normalizeNodeUrl,
   rankNodesForRequest,
+  recordLookup,
   recordNodeFailure,
   rulesInForce,
   recordNodeSuccess,
@@ -315,5 +318,177 @@ describe('when the network moves to a newer rule set (8 -> 9)', () => {
     const other = { ...node({ active_rules_version: 12 }, 'https://c.example.com'), networkId: 'x' };
     const old = node({ active_rules_version: 11, rules_supported: false }, 'https://d.example.com');
     expect(rulesInForce([other, old, node({ active_rules_version: 9 }, 'https://a.example.com')], id, 8)).toBe(9);
+  });
+});
+
+describe('who is asked about a group of videos', () => {
+  const GROUPS = Array.from({ length: 6_000 }, (_, i) => `Bilibili/${i.toString(16).padStart(4, '0')}`);
+  /** A node whose last lookups took so long (none: not asked yet). */
+  const node = (name: string, wait?: number, more: Partial<MeshNodeRecord> = {}) =>
+    makeNode({
+      url: `https://${name}.example.com`,
+      ...(wait === undefined ? {} : { lookups: [wait, wait, wait] }),
+      ...more,
+    });
+  const several = (count: number, wait?: number, more?: Partial<MeshNodeRecord>) =>
+    Array.from({ length: count }, (_, i) => node(`node${i + 1}`, wait, more));
+  const owner = (nodes: MeshNodeRecord[], group: string, salt?: string) =>
+    nodesForGroup(nodes, group, { salt })[0]!.url;
+  /** Which part of all groups each node gets. */
+  const parts = (nodes: MeshNodeRecord[], groups = GROUPS, salt?: string) => {
+    const got = new Map(nodes.map((n) => [n.url, 0]));
+    for (const group of groups) {
+      const url = owner(nodes, group, salt);
+      got.set(url, got.get(url)! + 1);
+    }
+    return nodes.map((n) => got.get(n.url)! / groups.length);
+  };
+
+  it('shares the groups out evenly, however many nodes there are', () => {
+    for (const count of [1, 2, 3, 4, 7]) {
+      for (const wait of [undefined, 300]) {
+        for (const part of parts(several(count, wait))) expect(part).toBeCloseTo(1 / count, 1.7);
+      }
+    }
+    // Everybody comes to the same result, in whatever order the nodes are known.
+    const nodes = several(5, 300);
+    const turned = [...nodes].reverse();
+    for (const group of GROUPS.slice(0, 200)) expect(owner(turned, group)).toBe(owner(nodes, group));
+    // The rest of the list is there in case the first one fails, nobody twice and nobody missing.
+    expect(new Set(urls(nodesForGroup(nodes, 'Bilibili/0000')))).toEqual(new Set(urls(nodes)));
+    expect(nodesForGroup([], 'Bilibili/0000')).toEqual([]);
+  });
+
+  it('a node that joins takes its part, one that leaves or fails gives it to all others', () => {
+    const three = several(3, 300);
+    const four = [...three, node('new')];
+    let moved = 0;
+    for (const group of GROUPS) {
+      const now = owner(four, group);
+      if (now !== owner(three, group)) {
+        moved += 1;
+        expect(now).toBe('https://new.example.com');
+      }
+    }
+    expect(moved / GROUPS.length).toBeCloseTo(1 / 4, 1.7);
+
+    const failed = four.map((n, i) => (i === 1 ? recordNodeFailure(n, 0) : n));
+    const heirs = new Map<string, number>();
+    for (const group of GROUPS) {
+      const before = owner(four, group);
+      const now = owner(failed, group);
+      if (before !== four[1]!.url) expect(now).toBe(before);
+      else heirs.set(now, (heirs.get(now) ?? 0) + 1);
+    }
+    expect(heirs.size).toBe(3);
+    for (const count of heirs.values()) expect(count / GROUPS.length).toBeCloseTo(1 / 12, 1.7);
+    // (It stays in the list, behind the others.)
+    expect(nodesForGroup(failed, 'Bilibili/0000').at(-1)!.url).toBe(four[1]!.url);
+  });
+
+  it('gives a node half as much for every 200 ms one waits longer, and nothing beyond 600 ms', () => {
+    const [first, second, third, slow] = parts([
+      node('a', 300),
+      node('b', 500),
+      node('c', 700),
+      node('d', 950),
+    ]);
+    expect(first! / second!).toBeCloseTo(2, 0.5);
+    expect(second! / third!).toBeCloseTo(2, 0.5);
+    expect(slow).toBe(0);
+    // A few milliseconds more or less make no difference.
+    const [near, far] = parts([node('a', 40), node('b', 60)]);
+    expect(near! - far!).toBeLessThan(0.08);
+  });
+
+  it('judges a node by the middle one of its last lookups, not by one slow answer or the first two', () => {
+    const quick = node('quick', 100);
+    let other = node('other');
+    // The first lookup also opens the connection.
+    for (const wait of [2_000, 1_900]) {
+      other = recordLookup(other, wait, 5_000);
+      expect(parts([quick, other])[1]).toBeCloseTo(1 / 2, 1.7);
+    }
+    other = recordLookup(other, 1_800, 5_000);
+    expect(parts([quick, other])[1]).toBe(0);
+    // One or two answers out of the browser's own cache do not make it look quick.
+    expect(parts([quick, recordLookup(recordLookup(other, 3, 5_000), 2, 5_000)])[1]).toBe(0);
+    // It has become quicker: three of the last five say so.
+    for (const wait of [110, 110, 110]) other = recordLookup(other, wait, 6_000);
+    expect(other.lookups).toEqual([1_900, 1_800, 110, 110, 110]);
+    expect(parts([quick, other])[1]).toBeCloseTo(1 / 2, 1);
+    expect(parts([quick, recordLookup(other, 4_000, 7_000)])[1]).toBeCloseTo(1 / 2, 1);
+    // A lookup counts as an answer like any other.
+    expect(recordLookup(recordNodeFailure(other, 1), 200, 2)).toMatchObject({
+      consecutiveFailures: 0,
+      cooldownUntil: 0,
+      lastCheckedAt: 2,
+    });
+  });
+
+  it('community nodes get no more than the vouched ones together, however many and quick they are', () => {
+    const community = (count: number, wait?: number) =>
+      several(count, wait, { byAnchor: false }).map((n) => ({ ...n, url: n.url.replace('node', 'any') }));
+    const ofCommunity = (nodes: MeshNodeRecord[]) =>
+      parts(nodes, GROUPS.slice(0, 3_000)).reduce((sum, part, i) => sum + (nodes[i]!.byAnchor ? 0 : part), 0);
+    // One among three others is one of four.
+    expect(ofCommunity([...several(3, 300), ...community(1, 300)])).toBeCloseTo(1 / 4, 1.7);
+    // Fifty among three, all next door to the user: half.
+    const many = [...several(3, 300), ...community(50, 10)];
+    expect(ofCommunity(many)).toBeCloseTo(1 / 2, 1.7);
+    const [a, b, c] = parts(many);
+    for (const part of [a, b, c]) expect(part).toBeCloseTo(1 / 6, 1.7);
+    // If one of them does not answer, a vouched one is next.
+    for (const group of GROUPS.slice(0, 300)) {
+      expect(nodesForGroup(many, group)[1]!.byAnchor).toBe(true);
+    }
+    // When nothing else answers they do it all.
+    const down = many.map((n) => (n.byAnchor ? recordNodeFailure(n, 0) : n));
+    expect(ofCommunity(down)).toBeCloseTo(1, 5);
+    // A node the user entered is none of them.
+    const own = { ...createSeedNodeRecord('http://127.0.0.1:9876', 'custom'), lookups: [300, 300, 300] };
+    expect(parts([...several(1, 300), own])[1]).toBeCloseTo(1 / 2, 1.7);
+  });
+
+  it('of very many nodes a browser uses eight, and every node is used by somebody', () => {
+    const nodes = several(40, 300);
+    const used = (salt: string) =>
+      parts(nodes, GROUPS.slice(0, 150), salt).flatMap((part, i) => (part > 0 ? [i] : []));
+    expect(used('one')).toHaveLength(8);
+    expect(used('one')).toEqual(used('one'));
+    const all = new Set(Array.from({ length: 40 }, (_, i) => used(`browser ${i}`)).flat());
+    expect(all.size).toBe(40);
+    // The others are not needed, which is not the same as left out: they are not asked in passing.
+    expect(nodeToTryAgain(nodes, { salt: 'one', now: 10 ** 9 })).toBeUndefined();
+  });
+
+  it('asks a node that is left out again now and then', () => {
+    const quick = node('quick', 100, { lastCheckedAt: 0 });
+    const minute = 60_000;
+    // Nobody is left out: nothing to do, however long ago the last question was.
+    expect(nodeToTryAgain([quick, node('b', 200)], { now: 10 ** 9 })).toBeUndefined();
+    const slow = { ...node('slow', 2_000), lastCheckedAt: 0 };
+    expect(nodeToTryAgain([quick, slow], { now: 14 * minute })).toBeUndefined();
+    expect(nodeToTryAgain([quick, slow], { now: 15 * minute })?.url).toBe(slow.url);
+    const notReady = { ...node('not-ready', 100), established: false, lastCheckedAt: 0 };
+    expect(nodeToTryAgain([quick, notReady], { now: 15 * minute })?.url).toBe(notReady.url);
+    // One that failed: as soon as its rest is over (until then it is not among the usable ones).
+    const failed = recordNodeFailure(node('failed', 100), 0);
+    const usable = (now: number) =>
+      rankNodesForRequest([quick, failed], { service: 'Bilibili', intent: 'read', now });
+    expect(nodeToTryAgain(usable(14_000), { now: 14_000 })).toBeUndefined();
+    expect(nodeToTryAgain(usable(15_000), { now: 15_000 })?.url).toBe(failed.url);
+    expect(parts(usable(15_000))).toEqual([1, 0]);
+    expect(parts([quick, recordLookup(failed, 100, 15_000)])[1]).toBeCloseTo(1 / 2, 1.7);
+  });
+
+  it('the node the user pinned is asked about everything, and nobody else', () => {
+    const nodes = [node('a', 50), node('pinned', 3_000)];
+    const ask = { service: 'Bilibili', intent: 'read' as const, pinnedNodeUrl: nodes[1]!.url };
+    for (const group of GROUPS.slice(0, 50)) {
+      expect(urls(nodesForGroup(rankNodesForRequest(nodes, ask), group))).toEqual([nodes[1]!.url]);
+    }
+    const down = nodes.map((n) => recordNodeFailure(n, Date.now()));
+    expect(urls(nodesForGroup(rankNodesForRequest(down, ask), 'Bilibili/0000'))).toEqual([nodes[1]!.url]);
   });
 });

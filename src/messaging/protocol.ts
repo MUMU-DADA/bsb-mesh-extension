@@ -32,7 +32,14 @@ export type ExtensionRequest =
   | { type: 'SAVE_SETTINGS'; patch: Partial<ExtensionSettings> }
   | { type: 'RESET_SETTINGS' }
   | { type: 'GET_LOCAL_STATS' }
-  | { type: 'RECORD_LOCAL_SKIP'; savedSeconds: number; uuid?: string; service?: ServiceName }
+  | {
+      type: 'RECORD_LOCAL_SKIP';
+      savedSeconds: number;
+      uuid?: string;
+      service?: ServiceName;
+      /** The video the segment belongs to. It decides which node is told, and is not sent there. */
+      videoId?: string;
+    }
   /** Unsent segments of one video. Page scripts keep them here: they have no storage of their own. */
   | { type: 'LOAD_DRAFTS'; key: string }
   | { type: 'SAVE_DRAFTS'; key: string; value: PersistedVideoDrafts | null }

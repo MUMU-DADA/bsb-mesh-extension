@@ -157,6 +157,11 @@ export interface MeshNodeRecord {
   lagEvents: number;
   /** Smoothed response time of the requests the user's videos needed; null before the first. */
   rttMs: number | null;
+  /**
+   * How long the last few lookups of videos took there (ms), the newest last: they decide how many of
+   * the lookups the node gets (`nodesForGroup`). Missing: none yet, or stored by 0.8.3 or before.
+   */
+  lookups?: number[];
   consecutiveFailures: number;
   lastCheckedAt: number;
   /** When the node last answered about itself (`/mesh/v1/network`); 0 = never. */

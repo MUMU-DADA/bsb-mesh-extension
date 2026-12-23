@@ -404,6 +404,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
       savedSeconds: saved,
       uuid: res.segment.UUID,
       service: adapter.service,
+      videoId: media?.videoId,
     }).catch(() => undefined);
     setTransientToast({ kind: 'auto_skipped', segment: res.segment }, settings.noticeDurationMs);
   };
@@ -1319,6 +1320,7 @@ export function startSiteSession(adapter: SiteAdapter): () => void {
         savedSeconds: saved,
         uuid: result.autoSkipped.UUID,
         service: adapter.service,
+        videoId: media?.videoId,
       }).catch(() => undefined);
       if (settings.showSkipNotice) {
         setTransientToast(

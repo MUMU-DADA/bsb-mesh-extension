@@ -33,6 +33,27 @@ export const SNAPSHOT_MAX_AGE_MS = 60_000;
 /** Assumed for a node that has not answered anything yet, so that it gets its turn. */
 const UNKNOWN_RTT_MS = 400;
 
+/** A node gets half as many lookups for every so many milliseconds one waits longer for it. */
+const HALF_SHARE_MS = 200;
+
+/** A node one waits so much longer for than for the fastest one is left out. */
+const TOO_SLOW_MS = 600;
+
+/**
+ * So many lookups are remembered per node, and the middle one counts: a single slow one says little,
+ * and so does one that the browser answered out of its own cache.
+ */
+const LOOKUPS_KEPT = 5;
+
+/** No node is called slow before so many of them: the first one also opens the connection. */
+const LOOKUPS_TO_JUDGE = 3;
+
+/** More nodes than this one browser does not use at a time: each needs a connection of its own. */
+const MAX_NODES_AT_ONCE = 8;
+
+/** A node that is left out is asked again after this long (`nodeToTryAgain`). */
+const TRY_AGAIN_AFTER_MS = 15 * 60_000;
+
 /**
  * Normalizes a bsb-mesh node base URL.
  * Accepts HTTPS public endpoints and explicit loopback HTTP endpoints for local development.
@@ -251,6 +272,118 @@ export function rankNodesForRequest(
   });
 }
 
+/** A number between 0 and 1 that is the same for the same text everywhere (FNV-1a, then mixed). */
+function drawFor(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32;
+}
+
+/**
+ * The nodes in the order of the numbers they draw for `what`. Each comes first as often as its
+ * weight says, and when a node or a weight changes, only the draws it wins or loses change hands
+ * (weighted rendezvous hashing).
+ */
+function inDrawOrder(
+  nodes: readonly MeshNodeRecord[],
+  what: string,
+  weight: (node: MeshNodeRecord) => number = () => 1,
+): MeshNodeRecord[] {
+  return nodes
+    .map((node) => ({ node, draw: weight(node) / -Math.log(drawFor(`${what}\n${node.url}`)) }))
+    .sort((a, b) => b.draw - a.draw)
+    .map(({ node }) => node);
+}
+
+/** How long one usually waits when a video is looked up at this node; null: too early to say. */
+function usualWait(node: MeshNodeRecord): number | null {
+  const waits = [...(node.lookups ?? [])].sort((a, b) => a - b);
+  return waits.length < LOOKUPS_TO_JUDGE ? null : waits[(waits.length - 1) >> 1]!;
+}
+
+/**
+ * How the lookups are shared out: a number for each node, in proportion to the others. 1 is for the
+ * fastest and for those not known well enough yet. 0: left out for now, because it failed, is not
+ * ready, or keeps the user waiting much longer. Missing: not needed, there are enough others.
+ */
+function sharesOf(ranked: readonly MeshNodeRecord[], salt: string): Map<MeshNodeRecord, number> {
+  const ready = ranked.filter((n) => n.established && n.consecutiveFailures === 0);
+  const vouched = ready.filter(isVouchedFor);
+  const community = ready.filter((n) => !isVouchedFor(n));
+  const waitsOf = (nodes: MeshNodeRecord[]) =>
+    nodes.map(usualWait).filter((wait): wait is number => wait !== null);
+  // (A community node next door does not make the vouched ones slow: those are compared with each other.)
+  const waits = waitsOf(vouched);
+  const fastest = Math.min(...(waits.length > 0 ? waits : waitsOf(community)));
+  const bySpeed = (node: MeshNodeRecord) => {
+    const longer = (usualWait(node) ?? 0) - fastest;
+    return longer > TOO_SLOW_MS ? 0 : 2 ** (-Math.max(0, longer) / HALF_SHARE_MS);
+  };
+
+  const shares = new Map(ranked.map((node) => [node, 0]));
+  /** Shares out among these nodes, all together no more than `most`; answers what they got. */
+  const shareOut = (nodes: MeshNodeRecord[], most: number): number => {
+    // Of very many nodes everybody keeps to a few. Chance picks them, so that all are used by somebody.
+    const drawn = inDrawOrder(nodes.filter((n) => bySpeed(n) > 0), salt);
+    const used = drawn.slice(0, MAX_NODES_AT_ONCE);
+    const total = used.reduce((sum, n) => sum + bySpeed(n), 0);
+    for (const node of used) shares.set(node, bySpeed(node) * Math.min(1, most / total));
+    for (const node of drawn.slice(MAX_NODES_AT_ONCE)) shares.delete(node);
+    return Math.min(most, total);
+  };
+  const given = shareOut(vouched, Infinity);
+  // Anybody can run community nodes, and as many as they like. So their number counts for nothing:
+  // together they get no more than those an anchor node vouches for (or the user entered).
+  shareOut(community, given || Infinity);
+  return shares;
+}
+
+/**
+ * The order in which to ask the nodes about one group of videos (`group`: the site and the first
+ * characters of the hash). `ranked` is what `rankNodesForRequest` found usable.
+ *
+ * Always asking the fastest node would leave nearly everybody at the one they happened to ask first.
+ * Instead every group has a node of its own, by a draw that comes out nearly the same in all browsers
+ * that know the same nodes (their shares differ a little, `sharesOf`). So the groups are spread over
+ * any number of nodes, and the edge cache in front of a node is asked the same questions again and
+ * again. A node that joins takes over its part of the groups and all others stay where they are;
+ * when one leaves or fails, its groups are shared out among the rest.
+ */
+export function nodesForGroup(
+  ranked: readonly MeshNodeRecord[],
+  group: string,
+  options: { salt?: string } = {},
+): MeshNodeRecord[] {
+  const shares = sharesOf(ranked, options.salt ?? '');
+  const share = (node: MeshNodeRecord) => shares.get(node) ?? 0;
+  const [own, ...others] = inDrawOrder(ranked.filter((n) => share(n) > 0), group, share);
+  if (!own) return [...ranked];
+  // (If it does not answer, one that is vouched for is next.)
+  const order = [own, ...others.filter(isVouchedFor), ...others.filter((n) => !isVouchedFor(n))];
+  return [...order, ...ranked.filter((n) => !order.includes(n))];
+}
+
+/**
+ * The node that is due to be asked again although `nodesForGroup` leaves it out, if there is one.
+ * Otherwise it would never get its share back. It is asked in passing, after another node has
+ * answered: nobody waits for it.
+ */
+export function nodeToTryAgain(
+  ranked: readonly MeshNodeRecord[],
+  options: { now?: number; salt?: string } = {},
+): MeshNodeRecord | undefined {
+  const now = options.now ?? Date.now();
+  const shares = sharesOf(ranked, options.salt ?? '');
+  // (One that failed is not in `ranked` before its rest is over, which grows with every failure.)
+  return ranked.find(
+    (n) =>
+      shares.get(n) === 0 &&
+      (n.consecutiveFailures > 0 || now - n.lastCheckedAt >= TRY_AGAIN_AFTER_MS),
+  );
+}
+
 /** Exponential backoff cooldown (15s -> 30s -> 60s -> ... capped at 10m). */
 export function recordNodeFailure(node: MeshNodeRecord, now: number = Date.now()): MeshNodeRecord {
   const consecutiveFailures = node.consecutiveFailures + 1;
@@ -279,6 +412,19 @@ export function recordNodeSuccess(
     consecutiveFailures: 0,
     cooldownUntil: 0,
     lastCheckedAt: now,
+  };
+}
+
+/** The same for looking a video up, which is what the user waits for. */
+export function recordLookup(
+  node: MeshNodeRecord,
+  waitMs: number,
+  now: number = Date.now(),
+): MeshNodeRecord {
+  const wait = Math.max(0, Math.round(waitMs));
+  return {
+    ...recordNodeSuccess(node, waitMs, now),
+    lookups: [...(node.lookups ?? []), wait].slice(-LOOKUPS_KEPT),
   };
 }
 
