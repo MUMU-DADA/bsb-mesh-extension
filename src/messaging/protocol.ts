@@ -46,6 +46,7 @@ export type ExtensionRequest =
       usesCid: boolean;
       categories: SegmentCategory[];
       actionTypes: ActionType[];
+      /** Nothing kept anywhere will do: after a submission, or when the user asks to load again. */
       forceRefresh?: boolean;
     }
   | {

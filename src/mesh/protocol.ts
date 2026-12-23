@@ -142,6 +142,17 @@ export async function fetchMeshNetwork(
   return fetchJson<MeshNetworkSnapshot>(`${baseUrl}/mesh/v1/network`, options);
 }
 
+/**
+ * The browser and the edge cache in front of a node keep the answer to a lookup: for up to 75
+ * seconds, or longer if the cache is told so. Who has just submitted a segment, or asks to load
+ * again, would see the answer from before. An address nobody has used yet gets past both (a node
+ * does not look at the number).
+ */
+const pastCaches = (url: string) => `${url}${url.includes('?') ? '&' : '?'}now=${Date.now()}`;
+
+/** `fresh`: no answer that anybody kept. */
+export type LookupOptions = FetchOptions & { fresh?: boolean };
+
 export interface SegmentFilter {
   categories: readonly SegmentCategory[];
   actionTypes: readonly ActionType[];
@@ -160,10 +171,11 @@ export async function fetchSegmentsByHash(
   filter: SegmentFilter,
   cid: string | undefined,
   usesCid: boolean,
-  options?: FetchOptions,
+  options?: LookupOptions,
 ): Promise<{ segments: SkipSegment[]; rttMs: number }> {
   const { prefix } = await videoIdHashPrefix(videoId, hashPrefixLengthFor(service));
-  const url = `${baseUrl}${meshSegmentsPath(service, prefix)}`;
+  const path = `${baseUrl}${meshSegmentsPath(service, prefix)}`;
+  const url = options?.fresh ? pastCaches(path) : path;
   const { response, rttMs } = await fetchWithTimeout(
     url,
     { method: 'GET', headers: { Accept: clientAccept() } },
@@ -193,9 +205,10 @@ export async function fetchWholeLabelsByPrefix(
   baseUrl: string,
   service: ServiceName,
   prefix: string,
-  options?: FetchOptions,
+  options?: LookupOptions,
 ): Promise<{ labels: Record<string, SegmentCategory[]>; rttMs: number }> {
-  const url = `${baseUrl}${meshWholeLabelsPath(service, prefix)}`;
+  const path = `${baseUrl}${meshWholeLabelsPath(service, prefix)}`;
+  const url = options?.fresh ? pastCaches(path) : path;
   const { response, rttMs } = await fetchWithTimeout(
     url,
     { method: 'GET', headers: { Accept: clientAccept() } },

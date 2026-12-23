@@ -46,7 +46,8 @@ export function hashPrefixLengthFor(service: ServiceName): number {
  * extension keeps what the user wants. That way everybody asks with the same address, which the
  * edge cache in front of a node answers, and the address says nothing about a user's settings.
  * `cid` is not part of it either: the answer names the part of each segment, see
- * `filterSegmentsByCid`.
+ * `filterSegmentsByCid`. (Only a lookup that must not come from a cache adds a number: `fresh` in
+ * `mesh/protocol.ts`.)
  */
 export function meshSegmentsPath(service: ServiceName, prefix: string): string {
   return `/mesh/v1/segments/${encodeURIComponent(service)}/${encodeURIComponent(prefix.toLowerCase())}`;

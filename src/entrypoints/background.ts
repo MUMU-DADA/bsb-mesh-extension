@@ -250,6 +250,14 @@ const segmentCache = new Map<string, CachedSegmentPayload>();
 const inFlightSegmentQueries = new Map<string, Promise<FetchSegmentsResponse>>();
 let listingInFlight: Promise<MeshPoolState> | null = null;
 let announcementsInFlight: Promise<AnnouncementState> | null = null;
+
+/**
+ * The node that took the user's last submission for a group of videos (`service/prefix`). The others
+ * hear of it some seconds later, and caches hold older answers for a while. So the group is looked
+ * up where the submission went, and past the caches: the user wants to see it.
+ */
+const submittedTo = new Map<string, { url: string; until: number }>();
+const OTHERS_KNOW_AFTER_MS = 2 * 60_000;
 /** While the popup or the settings page is looked at, announcements older than this are asked for again. */
 const ANNOUNCEMENTS_MAX_AGE_MS = 30 * 60_000;
 let cachedKeypair: NativeHybridKeypair | null = null;
@@ -688,6 +696,22 @@ function rank(
   });
 }
 
+/** The node to which the user has just submitted something for this group of videos, if they have. */
+function justSubmittedTo(service: ServiceName, prefix: string): string | undefined {
+  const last = submittedTo.get(`${service}/${prefix}`);
+  return last && last.until >= Date.now() ? last.url : undefined;
+}
+
+/** Whom to ask about one group of videos (`ranked`: `rank`), best first. */
+function rankForGroup(
+  ranked: readonly MeshNodeRecord[],
+  service: ServiceName,
+  prefix: string,
+): MeshNodeRecord[] {
+  const knows = justSubmittedTo(service, prefix);
+  return [...ranked.filter((n) => n.url === knows), ...ranked.filter((n) => n.url !== knows)];
+}
+
 /**
  * Asks one node that is known for the addresses clients can use, and takes the list over. The
  * first known node that answers for the right network is enough; the others are only asked if it
@@ -1045,12 +1069,13 @@ async function handleFetchVideoLabels(
     const running = labelGroupsInFlight.get(key);
     if (running) return running;
     const task = (async () => {
-      for (const node of nodes) {
+      for (const node of rankForGroup(nodes, msg.service, prefix)) {
         // (A node that just failed is not waited for again by every other cover of the page.)
         if (failed.has(node.url)) continue;
         try {
           const res = await fetchWholeLabelsByPrefix(node.url, msg.service, prefix, {
             timeoutMs: 6_000,
+            fresh: justSubmittedTo(msg.service, prefix) !== undefined,
           });
           answered.set(node.url, res.rttMs);
           if (labelGroupCache.size >= LABEL_GROUP_CACHE_MAX_ENTRIES) {
@@ -1141,7 +1166,8 @@ async function handleFetchSegments(
     }
 
     let lastError = 'All candidate nodes failed';
-    for (const candidate of ranked.slice(0, 3)) {
+    const { prefix } = await videoIdHashPrefix(msg.videoId, hashPrefixLengthFor(msg.service));
+    for (const candidate of rankForGroup(ranked, msg.service, prefix).slice(0, 3)) {
       try {
         const [{ segments, rttMs }, lockedCategories] = await Promise.all([
           fetchSegmentsByHash(
@@ -1151,6 +1177,7 @@ async function handleFetchSegments(
             { categories: msg.categories, actionTypes: msg.actionTypes },
             msg.cid,
             msg.usesCid,
+            { fresh: msg.forceRefresh || justSubmittedTo(msg.service, prefix) !== undefined },
           ),
           fetchLockCategoriesByHash(candidate.url, msg.videoId, msg.service).catch(
             (): SegmentCategory[] => [],
@@ -1302,6 +1329,11 @@ async function handleSubmitSegments(
       const { result } = await postMeshEvents(candidate.url, signedEvents);
       if (result.accepted > 0 || result.duplicates > 0) {
         invalidateVideoCache(msg.service, msg.videoId);
+        const { prefix } = await videoIdHashPrefix(msg.videoId, hashPrefixLengthFor(msg.service));
+        submittedTo.set(`${msg.service}/${prefix}`, {
+          url: candidate.url,
+          until: Date.now() + OTHERS_KNOW_AFTER_MS,
+        });
         void bringProfileUpToDate(kp, candidate);
         // (What the popup shows of this identity's work is out of date from now on.)
         void changeContributions((record) =>
