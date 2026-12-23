@@ -32,6 +32,7 @@
 - **A node that failed, is not ready or is too slow** is left out. After another node has answered a video lookup it is asked again in passing: 15 seconds to 10 minutes after a failure, 15 minutes otherwise. Nobody waits for it.
 - **After a submission** the group is looked up for two minutes at the node that took it: the others hear of it some seconds later.
 - Of more than eight nodes each browser uses eight, which chance picked once (`salt` in the list of nodes, never sent anywhere).
+- How long a node itself works on a lookup (`recent_lookups` in `/mesh/v1/network`, after 0.2.3) is shown in the list of nodes, next to how long the user waits. It has no say in the choice: a node says it about itself.
 - The covers of a list, locked categories and their reasons, and skip counts go to the node of the video's group. Submissions and votes go to the node that asks for the least proof of work, then the quickest.
 
 ## Updates

@@ -5,6 +5,7 @@ import type {
   MeshNetworkSnapshot,
   MeshNodeListing,
   MeshNodeRecord,
+  NodeWork,
   ServiceName,
 } from '../core/types';
 
@@ -141,6 +142,13 @@ export function mergeNodeListing(
   return [...byUrl.values()].filter((n) => n.source !== 'listed' || listed.has(n.url));
 }
 
+/** (A node that had nothing to do lately cannot say how long it takes.) */
+function workOf(said: MeshNetworkSnapshot['recent_lookups']): NodeWork | undefined {
+  const { count, avg_ms: avgMs, avg_queue_ms: queueMs } = said ?? {};
+  const isTime = (ms: unknown): ms is number => typeof ms === 'number' && ms >= 0;
+  return count && isTime(avgMs) && isTime(queueMs) ? { avgMs, queueMs } : undefined;
+}
+
 /**
  * Takes over what a node says about itself (`GET /mesh/v1/network`), or returns null if it belongs
  * to another network.
@@ -177,6 +185,7 @@ export function applyNetworkSnapshot(
     votePowBits: snapshot.pow?.effective_vote_pow_bits ?? DEFAULT_VOTE_POW_BITS,
     profilePowBits: snapshot.pow?.profile_pow_bits ?? DEFAULT_VOTE_POW_BITS,
     statementPowBits: snapshot.pow?.statement_pow_bits ?? DEFAULT_SUBMIT_POW_BITS,
+    work: workOf(snapshot.recent_lookups),
     lastCheckedAt: now,
     probedAt: now,
   };

@@ -122,6 +122,14 @@ export interface MeshNetworkSnapshot {
     statement_pow_bits?: number;
     adaptive_pow_active?: boolean;
   };
+  /** The lookups of the last minutes, and how long one took in the node; nodes up to 0.2.3 do not say. */
+  recent_lookups?: { minutes: number; count: number; avg_ms: number; avg_queue_ms: number };
+}
+
+/** How long a node works on a lookup, on average (ms), and how much of it is waiting in line there. */
+export interface NodeWork {
+  avgMs: number;
+  queueMs: number;
 }
 
 /** Subset of `GET /fed/v1/info`, only read when the user asks to compare the nodes' data. */
@@ -162,6 +170,8 @@ export interface MeshNodeRecord {
    * the lookups the node gets (`nodesForGroup`). Missing: none yet, or stored by 0.8.3 or before.
    */
   lookups?: number[];
+  /** What the node said about its own work when it was last asked about itself, if it said anything. */
+  work?: NodeWork;
   consecutiveFailures: number;
   lastCheckedAt: number;
   /** When the node last answered about itself (`/mesh/v1/network`); 0 = never. */

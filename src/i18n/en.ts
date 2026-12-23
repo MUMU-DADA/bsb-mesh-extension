@@ -174,6 +174,10 @@ export const EN: MessageCatalog = {
       roleCommunity: 'Community',
       roleOwn: 'Added by you',
       version: (v) => `Version ${v}`,
+      work: (ms) => `${ms} ms in the node`,
+      workQueue: (ms, queue) => `${ms} ms in the node, ${queue} ms of it waiting`,
+      workHint:
+        'What the node says about itself: how long a lookup took there on average in the last minutes. On the right is how long you waited, the network included.',
       pin: 'Use only this node',
       unpin: 'Unpin',
       pinned: 'Pinned',

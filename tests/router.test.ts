@@ -187,6 +187,24 @@ describe('mesh node router & consensus verification', () => {
     ).toBe(true);
   });
 
+  it('takes over how long the node itself works, if it says so', () => {
+    const node = createSeedNodeRecord('https://bsb-mesh01.mumudada.xyz');
+    const said = (recent_lookups?: unknown) =>
+      applyNetworkSnapshot(node, {
+        network_id: 'n',
+        established: true,
+        recent_lookups,
+      } as MeshNetworkSnapshot)!.work;
+    expect(said({ minutes: 5, count: 2712, avg_ms: 3.3, avg_queue_ms: 0.1 })).toEqual({
+      avgMs: 3.3,
+      queueMs: 0.1,
+    });
+    // Nothing was looked up there lately; an older program; nonsense.
+    expect(said({ minutes: 5, count: 0, avg_ms: 0, avg_queue_ms: 0 })).toBeUndefined();
+    expect(said(undefined)).toBeUndefined();
+    expect(said({ count: 3, avg_ms: 'fast', avg_queue_ms: -1 })).toBeUndefined();
+  });
+
   it('rests a failing node longer each time and remembers response times of real requests', () => {
     const base = makeNode({ url: 'https://flaky.example.com', rttMs: null });
     const f1 = recordNodeFailure(base, 10_000);

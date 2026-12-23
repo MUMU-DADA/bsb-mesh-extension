@@ -7,7 +7,7 @@ import {
   type SavedNetwork,
 } from '../../../core/networks';
 import { hostPattern, isFirefoxFamily } from '../../../core/platform';
-import type { ConsensusCheckResult, MeshNodeRecord } from '../../../core/types';
+import type { ConsensusCheckResult, MeshNodeRecord, NodeWork } from '../../../core/types';
 import { normalizeNodeUrl, rulesInForce } from '../../../mesh/router';
 import type { BasicActionResponse, NetworkLookResponse } from '../../../messaging/protocol';
 import { ask } from '../../../messaging/channel';
@@ -246,6 +246,17 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
     }
   };
 
+  /** The node's own part of the time. That lookups have to wait there is only said when they do. */
+  const work = ({ avgMs, queueMs }: NodeWork) => {
+    const inMs = (ms: number) => (ms < 1 ? '<1' : String(Math.round(ms)));
+    const busy = queueMs >= 10 && queueMs >= avgMs / 3;
+    return (
+      <span class={busy ? 'busy' : undefined} title={n.workHint}>
+        {busy ? n.workQueue(inMs(avgMs), inMs(queueMs)) : n.work(inMs(avgMs))}
+      </span>
+    );
+  };
+
   const needsAccess = nodes.some((entry) => entry.state === 'needsAccess');
   const net = summarizeNetwork(meshStatus?.nodes ?? [], settings);
   const netText =
@@ -401,6 +412,7 @@ export function NetworkSection({ t, settings, meshStatus, save, reload, notify }
                   <div class="row-hint">
                     <span class="mono">{hostOf(node.url)}</span>
                     {node.version && <span>{n.version(node.version)}</span>}
+                    {state === 'ok' && node.work && work(node.work)}
                   </div>
                 </div>
                 <div class="row-control">

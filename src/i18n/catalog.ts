@@ -174,6 +174,10 @@ export interface MessageCatalog {
       roleCommunity: string;
       roleOwn: string;
       version: (v: string) => string;
+      /** How long the node itself takes for a lookup, and how much of that is waiting in line. */
+      work: (ms: string) => string;
+      workQueue: (ms: string, queue: string) => string;
+      workHint: string;
       pin: string;
       unpin: string;
       pinned: string;

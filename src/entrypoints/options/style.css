@@ -1867,6 +1867,15 @@ a.row.link:hover .ico {
   color: var(--bad-ink);
 }
 
+/* (Facts about a node, side by side: not a text to read line by line.) */
+.node .row-hint {
+  max-width: none;
+}
+
+.node .busy {
+  color: var(--warn-ink);
+}
+
 .secret {
   padding: 7px 11px;
   border-radius: var(--r-s);
