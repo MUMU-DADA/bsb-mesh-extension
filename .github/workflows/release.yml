@@ -94,15 +94,20 @@ jobs:
             const expected = {
               name: "bsb-mesh",
               version: process.argv[1],
-              updateURL: "https://mumu-dada.github.io/bsb-mesh-extension/bsb-mesh.meta.js",
-              downloadURL: "https://mumu-dada.github.io/bsb-mesh-extension/bsb-mesh.user.js",
+              updateURL: "https://dl.mumudada.xyz/bsb-mesh-extension/latest/bsb-mesh.meta.js",
+              downloadURL: "https://dl.mumudada.xyz/bsb-mesh-extension/latest/bsb-mesh.user.js",
               grant: "GM.getValue,GM.setValue,GM.deleteValue",
             };
             for (const [key, value] of Object.entries(expected)) {
               if (values(key) !== value) throw new Error(`Unexpected @${key} in the userscript: ${values(key)}`);
             }
           ' "${PKG_VER}"
-          ls -lh dist/bsb-mesh-extension-"${PKG_VER}"-*.zip dist/bsb-mesh.user.js
+          # Its header alone: what script managers, and the extension itself, ask for to learn of a
+          # newer version (src/core/update.ts).
+          sed -n '/^\/\/ ==UserScript==$/,/^\/\/ ==\/UserScript==$/p' dist/bsb-mesh.user.js > dist/bsb-mesh.meta.js
+          grep -qE "^// @version +${PKG_VER//./\\.}$" dist/bsb-mesh.meta.js
+          test "$(wc -c < dist/bsb-mesh.meta.js)" -lt 8192
+          ls -lh dist/bsb-mesh-extension-"${PKG_VER}"-*.zip dist/bsb-mesh.user.js dist/bsb-mesh.meta.js
 
       - name: Upload release archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -111,6 +116,7 @@ jobs:
           path: |
             dist/bsb-mesh-extension-*.zip
             dist/bsb-mesh.user.js
+            dist/bsb-mesh.meta.js
           if-no-files-found: error
 
   publish-release:
@@ -132,7 +138,7 @@ jobs:
       - name: Generate SHA256SUMS.txt
         working-directory: dist
         run: |
-          sha256sum bsb-mesh-extension-*.zip bsb-mesh.user.js > SHA256SUMS.txt
+          sha256sum bsb-mesh-extension-*.zip bsb-mesh.user.js bsb-mesh.meta.js > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attest build provenance
@@ -141,6 +147,7 @@ jobs:
           subject-path: |
             dist/bsb-mesh-extension-*.zip
             dist/bsb-mesh.user.js
+            dist/bsb-mesh.meta.js
 
       - name: Prepare optional mirror download notes
         shell: bash
@@ -177,4 +184,5 @@ jobs:
           files: |
             dist/bsb-mesh-extension-*.zip
             dist/bsb-mesh.user.js
+            dist/bsb-mesh.meta.js
             dist/SHA256SUMS.txt

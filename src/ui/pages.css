@@ -487,6 +487,21 @@ a:hover {
   color: var(--bad-ink);
 }
 
+.notice.update {
+  align-items: center;
+  border-left-color: var(--good);
+  background: var(--good-wash);
+}
+
+.notice.update > .ico {
+  margin-top: 0;
+  color: var(--good-ink);
+}
+
+.notice.update .btn {
+  flex: none;
+}
+
 .notice-text {
   flex: 1;
   min-width: 0;

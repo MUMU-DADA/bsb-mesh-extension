@@ -11,7 +11,9 @@ import type {
 import type { Announcement } from '../core/announcements';
 import type { AvatarBody } from '../core/avatar';
 import type { Contribution } from '../core/contribution';
+import type { ClientChannel } from '../core/client-mark';
 import type { NetworkSighting } from '../core/networks';
+import type { UpdateKeeper } from '../core/update';
 import type { ExtensionSettings, PersistedVideoDrafts } from '../storage/schema';
 
 export interface SubmitSegmentInput {
@@ -140,7 +142,16 @@ export type ExtensionRequest =
   /** Puts a network of the list in use. */
   | { type: 'SWITCH_NETWORK'; networkId: string }
   /** Takes a network out of the list (not the main network, not the one in use). */
-  | { type: 'REMOVE_NETWORK'; networkId: string };
+  | { type: 'REMOVE_NETWORK'; networkId: string }
+  /**
+   * Which version there is (`core/update.ts`). Without `look` nobody is asked; `auto` looks if it is
+   * time to and the user has not switched that off, `now` in any case.
+   */
+  | { type: 'GET_UPDATE'; look?: 'auto' | 'now' }
+  /** Says no more about this version. */
+  | { type: 'HIDE_UPDATE'; version: string }
+  /** The new files are in the folder: starts the extension again with them, and opens About. */
+  | { type: 'RELOAD_FOR_UPDATE' };
 
 export interface MeshStatusResponse {
   networkName: string;
@@ -277,6 +288,23 @@ export interface ContributionResponse {
 export interface BasicActionResponse {
   ok: boolean;
   error?: string;
+}
+
+/** What there is to say about newer versions of this copy. */
+export interface UpdateResponse {
+  current: string;
+  channel: ClientChannel;
+  keeper: UpdateKeeper;
+  /** The newer version there is, or `null`. */
+  newer: string | null;
+  /** The user does not want to be told about that one, or about any. */
+  hidden: boolean;
+  /** When the answer is from; 0: never looked. */
+  checkedAt: number;
+  /** It was looked for just now, and nobody answered. */
+  failed: boolean;
+  /** The version before the last start, if that start was for new files. */
+  updatedFrom: string | null;
 }
 
 export interface AnnouncementsResponse {

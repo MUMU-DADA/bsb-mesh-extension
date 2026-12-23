@@ -4,6 +4,7 @@ import { getMessages, resolveLocale } from '../../i18n';
 import type { MeshStatusResponse } from '../../messaging/protocol';
 import { ask } from '../../messaging/channel';
 import { Announcements } from '../../ui/Announcements';
+import { UpdateNotice } from '../../ui/UpdateNotice';
 import { createDefaultSettings, type ExtensionSettings } from '../../storage/schema';
 import { Icon, Mark } from '../../ui/kit';
 import { AboutSection } from './sections/About';
@@ -186,6 +187,7 @@ export function OptionsApp() {
 
       <main class="main">
         <Announcements t={t} />
+        {section !== 'about' && <UpdateNotice t={t} onOpen={() => go('about')} />}
         <div class="page" key={section}>
           {section === 'general' && <GeneralSection {...props} />}
           {section === 'categories' && <CategoriesSection {...props} />}

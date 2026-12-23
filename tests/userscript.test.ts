@@ -1,6 +1,6 @@
 /** The script edition: what it tells the script manager, and the adapter it runs on. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MATCHES, SITE, userscriptHeader } from '../scripts/userscript-header.mjs';
+import { MATCHES, NEWEST, userscriptHeader } from '../scripts/userscript-header.mjs';
 import { buildClientAccept, channelOf, scriptManagerOf } from '../src/core/client-mark';
 import { LOCALES } from '../src/i18n';
 import { USERSCRIPT_TEXTS, withTexts } from '../src/i18n/userscript';
@@ -15,8 +15,8 @@ describe('the header', () => {
     expect(header.endsWith('// ==/UserScript==\n')).toBe(true);
     expect(values(header, 'name')).toEqual(['bsb-mesh']);
     expect(values(header, 'version')).toEqual(['1.2.3']);
-    expect(values(header, 'updateURL')).toEqual([`${SITE}bsb-mesh.meta.js`]);
-    expect(values(header, 'downloadURL')).toEqual([`${SITE}bsb-mesh.user.js`]);
+    expect(values(header, 'updateURL')).toEqual([`${NEWEST}bsb-mesh.meta.js`]);
+    expect(values(header, 'downloadURL')).toEqual([`${NEWEST}bsb-mesh.user.js`]);
     expect(values(header, 'grant')).toEqual(['GM.getValue', 'GM.setValue', 'GM.deleteValue']);
     expect(values(header, 'inject-into')).toEqual(['content']);
   });

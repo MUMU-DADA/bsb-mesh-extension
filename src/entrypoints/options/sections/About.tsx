@@ -7,6 +7,7 @@ import { buildDiagnostics } from '../../../ui/diagnostics';
 import { Icon, Mark } from '../../../ui/kit';
 import { nodeState } from '../../../ui/node-state';
 import { Group, PageHead, Row, type SectionProps } from './shared';
+import { UpdateGroup } from './Update';
 
 const LINKS = {
   homepage: 'https://mumu-dada.github.io/bsb-mesh-extension/',
@@ -18,7 +19,8 @@ const LINKS = {
 const ISSUES = 'https://github.com/MUMU-DADA/bsb-mesh-extension/issues/new';
 const MAIL = 'dev@mumudada.xyz';
 
-export function AboutSection({ t, settings, meshStatus, notify }: SectionProps) {
+export function AboutSection(props: SectionProps) {
+  const { t, settings, meshStatus, notify } = props;
   const a = t.options.about;
   const version = browser.runtime.getManifest().version;
   // Where this copy came from: the likely answer at once, the browser's own a moment later.
@@ -88,6 +90,7 @@ export function AboutSection({ t, settings, meshStatus, notify }: SectionProps) 
           <span>BSD 3-Clause</span>
         </Row>
       </Group>
+      <UpdateGroup {...props} />
       <Group title={a.links}>
         {(Object.keys(LINKS) as (keyof typeof LINKS)[]).map((key) => (
           <a class="row link" key={key} href={LINKS[key]} target="_blank" rel="noreferrer">

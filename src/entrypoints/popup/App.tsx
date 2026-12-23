@@ -10,6 +10,7 @@ import type {
 } from '../../messaging/protocol';
 import { ask, askTab } from '../../messaging/channel';
 import { Announcements } from '../../ui/Announcements';
+import { UpdateNotice } from '../../ui/UpdateNotice';
 import { Face } from '../../ui/Face';
 import { shortCount, timeInOneUnit } from '../../ui/figures';
 import { isMainNetwork } from '../../core/networks';
@@ -344,6 +345,7 @@ export function App() {
       </header>
 
       <Announcements t={t} compact />
+      <UpdateNotice t={t} compact onOpen={() => openSettings('about')} />
 
       {!settings.enabled ? (
         <section class="card empty">

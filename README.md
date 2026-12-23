@@ -32,6 +32,7 @@ The [install page](https://mumu-dada.github.io/bsb-mesh-extension/) (中文 / En
   - Platform pre-roll ad isolation (pauses skipping & hides progress bar bands during YouTube ads).
   - Style-isolated Shadow DOM overlays, colored progress bar bands, player control bar buttons, in-player segment list, native signed voting, and timestamp submission drawer.
   - The popup shows who you are on the network in use and what your segments have saved everybody. The figures are kept in the browser and asked for again at most once an hour, and only for an identity that has contributed; somebody who only watches sends nothing for it.
+- **Updates**: Stores and Firefox update their copies by themselves. The two copies nobody looks after, the unpacked package and the userscript, look for a newer version at most once a day while in use (only a version number is fetched, from `dl.mumudada.xyz` or this project's site) and lead through the update in Options → About; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#updates).
 - **Extensible Multi-Site Architecture & Minimal Permissions**: Only `storage` (no `<all_urls>`, no timer), targeting Chrome, Edge, and Firefox (MV3).
 
 ## Development & Loading

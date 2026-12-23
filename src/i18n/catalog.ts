@@ -27,6 +27,16 @@ export interface MessageCatalog {
       dismiss: string;
       levels: Record<'info' | 'maintenance' | 'critical', string>;
     };
+    /** A newer version, told by itself (popup, settings, the script's panel in the player). */
+    update: {
+      there: (version: string) => string;
+      yours: (version: string) => string;
+      /** Leads to the steps. */
+      how: string;
+      /** Opens the new script. */
+      do: string;
+      hide: string;
+    };
     /** How a site is called in this language; a site that is missing here shows its own name. */
     siteNames: Record<string, string>;
   };
@@ -445,6 +455,45 @@ export interface MessageCatalog {
       appealTo: string;
       appealHint: string;
       openGovernance: string;
+      /** Who brings this copy up to date, and how (`core/update.ts`). */
+      update: {
+        title: string;
+        byShop: (shop: string) => string;
+        byShopHint: string;
+        byOther: string;
+        userHint: string;
+        firefoxHint: string;
+        devHint: string;
+        look: string;
+        looking: string;
+        there: (version: string) => string;
+        yours: (version: string) => string;
+        newest: string;
+        unknown: string;
+        checked: (minutes: number) => string;
+        neverChecked: string;
+        updatedFrom: (version: string) => string;
+        failed: string;
+        failedHint: string;
+        auto: string;
+        autoHint: string;
+        download: string;
+        get: (version: string) => string;
+        fromGitHub: string;
+        unpack: string;
+        unpackHint: string;
+        restart: string;
+        restartHint: string;
+        restartNow: string;
+        inPlace: (version: string) => string;
+        notInPlace: (version: string) => string;
+        updateTo: (version: string) => string;
+        scriptHint: (manager: string) => string;
+        scriptManager: string;
+        firefoxWait: string;
+        firefoxWaitHint: string;
+        installPage: string;
+      };
     };
   };
   /** What the background worker answers when something cannot be done. */

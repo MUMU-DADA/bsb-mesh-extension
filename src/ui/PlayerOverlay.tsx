@@ -8,12 +8,14 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatTime, getCategoryColor } from '../core/categories';
 import { CAN_CONTRIBUTE } from '../core/edition';
+import { scriptLinks } from '../core/update';
 import type { NetDurationSummary, PreviewMode } from '../core/playback-engine';
 import type { DraftSegment, SegmentCategory, ServiceName, SkipSegment } from '../core/types';
-import { getCategoryLabel, getMessages } from '../i18n';
+import { getCategoryLabel, getMessages, type MessageCatalog } from '../i18n';
 import type { ChannelInfo } from '../sites/adapter';
 import type { LocaleSetting } from '../storage/schema';
 import { Icon, Mark, Switch } from './kit';
+import { useUpdateToOffer } from './UpdateNotice';
 import { Note, type NoteState } from './player/Note';
 import { IconButton, lengthText, spanText, VoteButtons } from './player/parts';
 import { SegmentsTab } from './player/SegmentsTab';
@@ -107,6 +109,23 @@ const WHOLE_LABEL_SHOWN_MS = 6_000;
 const HIGHLIGHT_PROMPT_MS = 6_000;
 /** A highlight closer than this (seconds) does not lie ahead any more: playback is there. */
 const HIGHLIGHT_AHEAD_S = 1;
+
+/** In the open panel of the script edition: there is a newer version. (The extension says so in its popup.) */
+function ScriptUpdate({ t }: { t: MessageCatalog }) {
+  const u = t.common.update;
+  const [offered, hide] = useUpdateToOffer();
+  if (!offered?.newer) return null;
+  return (
+    <div class="newer" role="status">
+      <Icon name="download" />
+      <span>{u.there(offered.newer)}</span>
+      <a class="b" href={scriptLinks(offered.newer).mirror} target="_blank" rel="noreferrer">
+        {u.do}
+      </a>
+      <IconButton icon="close" title={u.hide} onClick={hide} />
+    </div>
+  );
+}
 
 export function PlayerOverlay(props: PlayerOverlayProps) {
   const t = getMessages(props.locale);
@@ -343,6 +362,8 @@ export function PlayerOverlay(props: PlayerOverlayProps) {
             <IconButton icon="refresh" title={t.popup.reload} onClick={props.onRefreshSegments} />
             <IconButton icon="close" title={p.close} onClick={props.onCloseDrawer} />
           </header>
+
+          {props.onOpenSettings && <ScriptUpdate t={t} />}
 
           {props.channelInfo && (
             <div class="creator" title={t.popup.keepCreatorLong}>

@@ -18,6 +18,13 @@ export const ZH_CN: MessageCatalog = {
       dismiss: '知道了，不再显示',
       levels: { info: '公告', maintenance: '维护通知', critical: '重要通知' },
     },
+    update: {
+      there: (version) => `有新版本 ${version}`,
+      yours: (version) => `你在用 ${version}`,
+      how: '怎么更新',
+      do: '更新',
+      hide: '这个版本不再提醒',
+    },
     failed: '没有成功',
     siteNames: { Bilibili: 'B 站', YouTube: 'YouTube' },
   },
@@ -454,6 +461,52 @@ export const ZH_CN: MessageCatalog = {
       appealHint:
         '这不归开发者管。封禁由你所在网络的锚点节点共同决定，限速是各节点自己的设置：请找它们的运营者。节点控制台的「治理」页列出了他们公开的联系方式。',
       openGovernance: '打开「治理」页',
+      update: {
+        title: '更新',
+        byShop: (shop) => `由 ${shop}自动更新`,
+        byShopHint: '新版本过审后会自己装上，不用管。',
+        byOther: '由安装它的地方更新',
+        userHint: '这样装的扩展，浏览器不会替你更新。有新版本时会在这里告诉你。',
+        firefoxHint: 'Firefox 会自己更新它，用签名包装的也一样。',
+        devHint: '自己构建的测试版，不会自动更新。',
+        look: '检查更新',
+        looking: '正在检查…',
+        there: (version) => `有新版本 ${version}`,
+        yours: (version) => `你在用 ${version}`,
+        newest: '已经是最新版本',
+        unknown: '还没有检查过',
+        checked: (minutes) =>
+          minutes < 1
+            ? '刚刚检查过'
+            : minutes < 60
+              ? `${minutes} 分钟前检查过`
+              : minutes < 1440
+                ? `${Math.floor(minutes / 60)} 小时前检查过`
+                : `${Math.floor(minutes / 1440)} 天前检查过`,
+        neverChecked: '点「检查更新」看看有没有新版本。',
+        updatedFrom: (version) => `刚从 ${version} 更新过来`,
+        failed: '没能查到',
+        failedHint: '加速站和 GitHub 都没有回应，请稍后再试。',
+        auto: '有新版本时告诉我',
+        autoHint: '看视频时顺带查一次，一天最多一次。只取一个版本号，不发送关于你的任何信息。',
+        download: '下载新的安装包',
+        get: (version) => `下载 ${version}`,
+        fromGitHub: 'GitHub',
+        unpack: '解压，覆盖原来的文件夹',
+        unpackHint:
+          '一定要放回原来那个文件夹：换了地方，身份和设置不会跟过去。忘了在哪，可以在扩展管理页点「详情」，看「加载来源」。',
+        restart: '重新加载',
+        restartHint: '新文件放好以后点一下就行，不用打开扩展管理页。',
+        restartNow: '重新加载',
+        inPlace: (version) => `文件夹里已经是 ${version}，可以重新加载了。`,
+        notInPlace: (version) => `文件夹里还是 ${version}，先把新文件放进去。`,
+        updateTo: (version) => `更新到 ${version}`,
+        scriptHint: (manager) => `会打开新的脚本，在 ${manager} 里确认安装就行，设置都在。`,
+        scriptManager: '脚本管理器',
+        firefoxWait: '等 Firefox 自己更新就行',
+        firefoxWaitHint: '要是一直没有更新，可以到安装页下载签名包，直接装在上面，身份和设置都在。',
+        installPage: '打开安装页',
+      },
     },
   },
   errors: {

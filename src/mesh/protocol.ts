@@ -12,6 +12,7 @@ import {
   videoIdHashPrefix,
 } from '../core/hash';
 import { wholeLabelsOf } from '../core/cover-labels';
+import { versionInHeader } from '../core/update';
 import type {
   ActionType,
   HashedVideoResult,
@@ -96,6 +97,22 @@ async function fetchJson<T>(
   }
   const data = (await response.json()) as T;
   return { data, rttMs };
+}
+
+/**
+ * The newest published version, from one of the project's own addresses (`UPDATE_SOURCES`). It is no
+ * node, so the request says nothing of who is asking: it is the same for everybody.
+ */
+export async function fetchNewestVersion(url: string, options?: FetchOptions): Promise<string> {
+  const { response } = await fetchWithTimeout(url, { method: 'GET', cache: 'no-store' }, options);
+  if (!response.ok) {
+    throw await failure(response, url);
+  }
+  const version = versionInHeader(await response.text());
+  if (!version) {
+    throw new Error(`No version at ${url}`);
+  }
+  return version;
 }
 
 /**

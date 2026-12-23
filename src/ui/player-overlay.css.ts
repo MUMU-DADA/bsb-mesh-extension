@@ -592,6 +592,27 @@ button {
   background-clip: padding-box;
 }
 
+.newer {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+  padding: 7px 8px 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(62, 207, 90, 0.13);
+  color: #8be39b;
+  font-size: 12px;
+}
+
+.newer span {
+  flex: 1;
+  min-width: 0;
+}
+
+.newer .b {
+  text-decoration: none;
+}
+
 .banner {
   display: flex;
   gap: 7px;

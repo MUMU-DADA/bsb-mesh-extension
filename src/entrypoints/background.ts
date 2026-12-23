@@ -26,9 +26,9 @@ import {
   type AnnouncementState,
 } from '../core/announcements';
 import { decodeAvatar, isNoAvatar, NO_AVATAR } from '../core/avatar';
-import { learnInstallType, setClientMarkAllowed } from '../core/client-mark';
+import { clientChannel, learnInstallType, setClientMarkAllowed } from '../core/client-mark';
 import { labelToShow, MAX_LABEL_IDS_PER_ASK } from '../core/cover-labels';
-import { CAN_CONTRIBUTE } from '../core/edition';
+import { CAN_CONTRIBUTE, IS_USERSCRIPT } from '../core/edition';
 import { hashPrefixLengthFor, videoIdHashPrefix } from '../core/hash';
 import {
   defaultNetworkName,
@@ -55,6 +55,15 @@ import {
   type ProfileSyncState,
 } from '../core/profile-sync';
 import { hasHostAccess, isFirefoxFamily, maySendTechnicalData } from '../core/platform';
+import {
+  canLookForUpdate,
+  isUpdateDue,
+  newerVersion,
+  readUpdateState,
+  UPDATE_SOURCES,
+  updateKeeper,
+  type UpdateState,
+} from '../core/update';
 import { getMessages, type MessageCatalog } from '../i18n';
 import {
   buildSignedStatementV1,
@@ -104,6 +113,7 @@ import {
   fetchLockReasons,
   fetchMeshNetwork,
   fetchAnnouncements,
+  fetchNewestVersion,
   fetchNodeListing,
   fetchNodeRoots,
   fetchSegmentsByHash,
@@ -144,6 +154,7 @@ import type {
   NativeIdentityResponse,
   NetworkLookResponse,
   SubmitSegmentsResponse,
+  UpdateResponse,
   VideoLabelsResponse,
   VoteSegmentResponse,
 } from '../messaging/protocol';
@@ -193,6 +204,9 @@ const PAGE_SCRIPT_MESSAGES: ReadonlySet<ExtensionRequest['type']> = new Set([
   'VOTE_SEGMENT',
   'LOAD_DRAFTS',
   'SAVE_DRAFTS',
+  // (The panel in the player of the script edition says when there is a newer version.)
+  'GET_UPDATE',
+  'HIDE_UPDATE',
 ]);
 
 /** What takes an identity: not part of the script edition (`core/edition.ts`). */
@@ -724,6 +738,8 @@ async function refreshNodeListingInternal(): Promise<MeshPoolState> {
     // The announcements come along with the list: both from the edge cache, a few times a day.
     void refreshAnnouncements();
   }
+  // (Here because this runs a few times a day, and only while videos are watched.)
+  void lookForUpdate('auto').catch(() => undefined);
   return nextPool;
 }
 
@@ -782,13 +798,22 @@ const BADGE_COLOURS: Record<AnnouncementLevel, string> = {
   critical: '#dc3c3d',
 };
 
-/** The number of announcements not yet closed, on the toolbar button; nothing when there is none. */
+/** An arrow up: there is a newer version. */
+const UPDATE_BADGE_COLOUR = '#14a44d';
+
+/**
+ * The number of announcements not yet closed, on the toolbar button. When there is none: the arrow
+ * for a newer version, if there is one to offer, or nothing.
+ */
 async function showAnnouncementBadge(state: AnnouncementState): Promise<void> {
   try {
     const unread = unreadAnnouncements(state, Date.now());
     await browser.action.setBadgeText({ text: unread.length > 0 ? String(unread.length) : '' });
     if (unread[0]) {
       await browser.action.setBadgeBackgroundColor({ color: BADGE_COLOURS[unread[0].level] });
+    } else if (await updateToOffer()) {
+      await browser.action.setBadgeText({ text: '↑' });
+      await browser.action.setBadgeBackgroundColor({ color: UPDATE_BADGE_COLOUR });
     }
   } catch {
     // No toolbar button in this browser.
@@ -2118,6 +2143,94 @@ async function lookAtNetwork(raw: string): Promise<NetworkLookResponse> {
   };
 }
 
+async function loadUpdateState(): Promise<UpdateState> {
+  const stored = await browser.storage.local.get(STORAGE_KEYS.UPDATE);
+  return readUpdateState(stored[STORAGE_KEYS.UPDATE]);
+}
+
+/** Writes some of it: the rest is what is stored by now (an answer takes a while to arrive). */
+async function saveUpdateState(patch: Partial<UpdateState>): Promise<UpdateState> {
+  const next = { ...(await loadUpdateState()), ...patch };
+  await browser.storage.local.set({ [STORAGE_KEYS.UPDATE]: next });
+  await loadAnnouncements().then(showAnnouncementBadge);
+  return next;
+}
+
+/** The newer version to tell the user about by itself: only where updating is left to them. */
+async function updateToOffer(): Promise<string | null> {
+  if (updateKeeper(clientChannel(), isFirefoxFamily()) !== 'user') return null;
+  if (!(await loadSettings()).checkForUpdates) return null;
+  const state = await loadUpdateState();
+  const newer = newerVersion(state, browser.runtime.getManifest().version);
+  return newer !== state.hidden ? newer : null;
+}
+
+let lookingForUpdate: Promise<boolean> | null = null;
+
+/**
+ * Looks for a newer version (`core/update.ts`); false: nobody answered. `auto` is for copies nobody
+ * else looks after, when it is time to and the user has not switched it off.
+ */
+async function lookForUpdate(how: 'auto' | 'now'): Promise<boolean> {
+  const channel = await learnInstallType();
+  if (!canLookForUpdate(channel)) return true;
+  if (how === 'auto') {
+    if (updateKeeper(channel, isFirefoxFamily()) !== 'user' || !(await loadSettings()).checkForUpdates) return true;
+    if (!isUpdateDue(await loadUpdateState(), Date.now())) return true;
+  }
+  lookingForUpdate ??= (async () => {
+    // (Noted before asking: other parts, or other pages of the script, do not ask as well.)
+    const triedAt = Date.now();
+    await saveUpdateState({ triedAt });
+    for (const source of UPDATE_SOURCES) {
+      // (Firefox: without the permission the request would tell this installation apart.)
+      if (!(await hasHostAccess(source))) continue;
+      try {
+        const latest = await fetchNewestVersion(source, { timeoutMs: 6_000 });
+        await saveUpdateState({ latest, checkedAt: triedAt });
+        return true;
+      } catch {
+        // The next one.
+      }
+    }
+    return false;
+  })().finally(() => {
+    lookingForUpdate = null;
+  });
+  return lookingForUpdate;
+}
+
+async function updateForPages(look?: 'auto' | 'now'): Promise<UpdateResponse> {
+  const answered = look ? await lookForUpdate(look) : true;
+  const channel = await learnInstallType();
+  const state = await loadUpdateState();
+  const current = browser.runtime.getManifest().version;
+  const newer = canLookForUpdate(channel) ? newerVersion(state, current) : null;
+  return {
+    current,
+    channel,
+    keeper: updateKeeper(channel, isFirefoxFamily()),
+    newer,
+    hidden: newer !== null && (newer === state.hidden || !(await loadSettings()).checkForUpdates),
+    checkedAt: state.checkedAt,
+    failed: !answered,
+    updatedFrom,
+  };
+}
+
+/** The version that ran before this start, if the user had new files loaded (`RELOAD_FOR_UPDATE`). */
+let updatedFrom: string | null = null;
+
+/** After such a start the page the user was on is gone: opens it again, to say what became of it. */
+async function comeBackFromReload(): Promise<void> {
+  const { reloadedFrom } = await loadUpdateState();
+  if (reloadedFrom === null) return;
+  // (The files may have been put back meanwhile.)
+  if (reloadedFrom !== browser.runtime.getManifest().version) updatedFrom = reloadedFrom;
+  await saveUpdateState({ reloadedFrom: null });
+  await browser.tabs.create({ url: browser.runtime.getURL('/options.html#about') });
+}
+
 export default defineBackground(() => {
   closeStorageToPageScripts();
   // Made before anything can change the network in use (`readOrStartProfileSync`).
@@ -2130,6 +2243,7 @@ export default defineBackground(() => {
   }
   // How this copy was installed, for the mark its requests carry (no permission needed).
   void learnInstallType();
+  if (!IS_USERSCRIPT) void comeBackFromReload().catch(() => undefined);
 
   browser.runtime.onInstalled.addListener(() => {
     void ensureNativeKeypair();
@@ -2232,6 +2346,10 @@ export default defineBackground(() => {
           await saveSettings(next);
           if (next.activeNetwork.networkId !== current.activeNetwork.networkId) {
             await afterNetworkChange();
+          }
+          if (next.checkForUpdates !== current.checkForUpdates) {
+            // (The arrow on the toolbar button comes or goes.)
+            await loadAnnouncements(next).then(showAnnouncementBadge);
           }
           return next;
         })();
@@ -2567,6 +2685,28 @@ export default defineBackground(() => {
           );
           await saveAnnouncements(next, settings);
           return { announcements: unreadAnnouncements(next, now) };
+        })();
+
+      case 'GET_UPDATE':
+        // (Looking in any case is for the user's click in the settings.)
+        return updateForPages(message.look === 'now' && !ownPage ? 'auto' : message.look);
+
+      case 'HIDE_UPDATE':
+        return (async (): Promise<UpdateResponse> => {
+          const { latest } = await loadUpdateState();
+          if (latest !== null && latest === message.version) {
+            await saveUpdateState({ hidden: latest });
+          }
+          return updateForPages();
+        })();
+
+      case 'RELOAD_FOR_UPDATE':
+        return (async (): Promise<BasicActionResponse> => {
+          // (A script starts anew with its page.)
+          if (IS_USERSCRIPT) return { ok: false };
+          await saveUpdateState({ reloadedFrom: browser.runtime.getManifest().version });
+          browser.runtime.reload();
+          return { ok: true };
         })();
 
       default:

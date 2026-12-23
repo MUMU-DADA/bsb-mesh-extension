@@ -18,6 +18,13 @@ export const EN: MessageCatalog = {
       dismiss: 'Got it, do not show again',
       levels: { info: 'Announcement', maintenance: 'Maintenance', critical: 'Important' },
     },
+    update: {
+      there: (version) => `${version} is out`,
+      yours: (version) => `You have ${version}`,
+      how: 'How to update',
+      do: 'Update',
+      hide: 'Do not mention this version again',
+    },
     failed: 'That did not work',
     siteNames: { Bilibili: 'Bilibili', YouTube: 'YouTube' },
   },
@@ -475,6 +482,54 @@ export const EN: MessageCatalog = {
       appealHint:
         "That is not up to the developer. Bans are decided by the anchor nodes of your network together, limits are each node's own setting: ask their operators. The Governance page of a node's console lists the contacts they published.",
       openGovernance: 'Open the Governance page',
+      update: {
+        title: 'Updates',
+        byShop: (shop) => `Kept up to date by ${shop}`,
+        byShopHint: 'New versions install themselves once the store has looked them over.',
+        byOther: 'Kept up to date by whoever installed it',
+        userHint: 'Installed this way, the browser does not update the extension for you. New versions are announced here.',
+        firefoxHint: 'Firefox keeps it up to date, also when installed from the signed package.',
+        devHint: 'A build of your own: it is not updated by itself.',
+        look: 'Check for updates',
+        looking: 'Checking…',
+        there: (version) => `${version} is out`,
+        yours: (version) => `You have ${version}`,
+        newest: 'This is the newest version',
+        unknown: 'Not checked yet',
+        checked: (minutes) =>
+          minutes < 1
+            ? 'Checked just now'
+            : minutes < 60
+              ? `Checked ${minutes} min ago`
+              : minutes < 1440
+                ? `Checked ${Math.floor(minutes / 60)} h ago`
+                : `Checked ${Math.floor(minutes / 1440)} d ago`,
+        neverChecked: 'Check for updates to see whether there is a newer version.',
+        updatedFrom: (version) => `Just updated from ${version}`,
+        failed: 'Could not find out',
+        failedHint: 'Neither the mirror nor GitHub answered. Please try again later.',
+        auto: 'Tell me when there is a newer version',
+        autoHint:
+          'Looked up while you watch videos, once a day at most. Only a version number is fetched, and nothing about you is sent.',
+        download: 'Download the new package',
+        get: (version) => `Download ${version}`,
+        fromGitHub: 'GitHub',
+        unpack: 'Unpack it over the old folder',
+        unpackHint:
+          'It has to be the same folder: identities and settings do not follow to another one. To find it, open Details on the browser’s extensions page and look for “Loaded from”.',
+        restart: 'Reload',
+        restartHint: 'Once the new files are there, one click here is enough.',
+        restartNow: 'Reload',
+        inPlace: (version) => `The folder has ${version} now. Ready to reload.`,
+        notInPlace: (version) => `The folder still has ${version}. Put the new files there first.`,
+        updateTo: (version) => `Update to ${version}`,
+        scriptHint: (manager) => `Opens the new script. Confirm it in ${manager}; your settings stay.`,
+        scriptManager: 'your script manager',
+        firefoxWait: 'Firefox will update it by itself',
+        firefoxWaitHint:
+          'If that never happens, get the signed package from the install page and install it over this one. Identities and settings stay.',
+        installPage: 'Open the install page',
+      },
     },
   },
   errors: {

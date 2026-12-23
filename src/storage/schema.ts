@@ -73,6 +73,8 @@ export interface ExtensionSettings {
   whitelistedChannels: WhitelistedChannel[];
   /** Report anonymous segment skip counts to `/api/viewedVideoSponsorTime`. */
   trackSkipViews: boolean;
+  /** Look for a newer version once a day at most: only in copies nobody else looks after (`core/update.ts`). */
+  checkForUpdates: boolean;
   keybinds: KeybindConfig;
 }
 
@@ -207,6 +209,8 @@ export const STORAGE_KEYS = {
   PROFILE_SYNC: 'bsb_mesh_profile_sync_v1',
   /** What each network last said an identity has done for others (`core/contribution.ts`). */
   CONTRIBUTIONS: 'bsb_mesh_contributions_v1',
+  /** The newest version there is, and whether the user wants to hear of it (`core/update.ts`). */
+  UPDATE: 'bsb_mesh_update_v1',
 } as const;
 
 export const DEFAULT_CATEGORY_BEHAVIORS: Record<BuiltinCategory, CategoryBehavior> = {
@@ -254,6 +258,7 @@ export function createDefaultSettings(): ExtensionSettings {
     minSkipDurationSec: 0,
     whitelistedChannels: [],
     trackSkipViews: true,
+    checkForUpdates: true,
     keybinds: { ...DEFAULT_KEYBINDS },
   };
 }
@@ -293,6 +298,7 @@ export function mergeSettingsWithDefaults(
       : defaults.customNodes,
     pinnedNodeUrl: typeof raw.pinnedNodeUrl === 'string' ? raw.pinnedNodeUrl : null,
     useCommunityNodes: raw.useCommunityNodes === true,
+    checkForUpdates: raw.checkForUpdates !== false,
     enabledSites: {
       ...defaults.enabledSites,
       ...(raw.enabledSites ?? {}),

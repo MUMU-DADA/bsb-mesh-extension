@@ -40,6 +40,7 @@ export const USERSCRIPT_TEXTS: Record<LocaleCode, SomeTexts<MessageCatalog>> = {
         feedbackHint: '脚本出了问题，可以告诉开发者；最好附上下面的诊断信息。',
         diagnosticsHint:
           '版本、脚本管理器、浏览器、网络和节点的应答情况。只复制到剪贴板，不会发送出去；不含观看记录和节点地址。',
+        update: { userHint: '脚本管理器不一定会及时更新脚本。有新版本时会在这里告诉你。' },
       },
     },
     player: {
@@ -76,6 +77,7 @@ export const USERSCRIPT_TEXTS: Record<LocaleCode, SomeTexts<MessageCatalog>> = {
         feedbackHint: 'Something wrong with the script? Tell its developer, best with the diagnostics below.',
         diagnosticsHint:
           'Version, script manager, browser, network and how the nodes answer. Only copied to the clipboard, never sent; no history, no node addresses.',
+        update: { userHint: 'Script managers do not always update a script in time. New versions are announced here.' },
       },
     },
     player: {

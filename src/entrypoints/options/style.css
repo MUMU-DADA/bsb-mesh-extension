@@ -2055,6 +2055,134 @@ a.row.link:hover .ico {
   margin-top: 2px;
 }
 
+/* About, updates: how this copy stands, and the steps to the newer version. */
+
+.update-state {
+  gap: 14px;
+}
+
+.update-state + .row.stacked .row-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.update-ico {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.update-ico.newer {
+  background: var(--good-wash);
+  color: var(--good-ink);
+}
+
+.update-ico.failed {
+  background: var(--warn-wash);
+  color: var(--warn-ink);
+}
+
+.row .spinning .ico {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row .spinning .ico {
+    animation: none;
+  }
+}
+
+.steps {
+  margin: 0;
+  padding: 4px 0 18px 52px;
+  counter-reset: step;
+  list-style: none;
+}
+
+.steps li {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding: 12px 0;
+  counter-increment: step;
+}
+
+.steps li::before {
+  position: absolute;
+  top: 12px;
+  left: -44px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--good);
+  color: #fff;
+  content: counter(step);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.steps li:not(:last-child)::after {
+  position: absolute;
+  top: 40px;
+  bottom: -8px;
+  left: -33px;
+  width: 2px;
+  background: var(--good-wash);
+  content: '';
+}
+
+.step-text {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
+.step-text strong {
+  font-weight: 600;
+}
+
+.step-text p {
+  margin: 3px 0 0;
+  color: var(--ink2);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.step-text p.good {
+  color: var(--good-ink);
+}
+
+.step-text p.bad {
+  color: var(--bad-ink);
+}
+
+.step-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.step-do .btn,
+.row .btn[href] {
+  text-decoration: none;
+}
+
 /* About, feedback: what "copy diagnostics" puts into the clipboard, shown on request. */
 
 .row.diag {
